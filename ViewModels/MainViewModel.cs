@@ -32,7 +32,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void AddRule()
     {
-        ReplacementRules.Add(new ReplacementRule { Query = "NewKey", ReplacementValue = "\"Value\"" });
+        ReplacementRules.Add(new ReplacementRule { Query = "$.", ReplacementValue = "" });
         // Trigger update to apply new rule immediately
         UpdateMinifiedJson(FormattedJson);
     }
@@ -117,7 +117,7 @@ public partial class MainViewModel : ObservableObject
             
             if (node != null && ReplacementRules.Count > 0)
             {
-                ApplyReplacements(node);
+                Helpers.JsonReplacer.ApplyReplacements(node, ReplacementRules);
             }
 
             var minifyOptions = new JsonSerializerOptions { WriteIndented = false };
@@ -128,67 +128,6 @@ public partial class MainViewModel : ObservableObject
         {
             // Do not clear MinifiedJson to avoid flickering
              ErrorMessage = $"Error: {ex.Message}";
-        }
-    }
-
-    private void ApplyReplacements(JsonNode node, string currentPath = "$")
-    {
-        if (node is JsonObject obj)
-        {
-            // Convert keys to list to allow modification of collection during iteration
-            var keys = obj.Select(x => x.Key).ToList();
-            
-            foreach (var key in keys)
-            {
-                var fullPath = currentPath == "$" ? $"$.{key}" : $"{currentPath}.{key}";
-
-                // Check if this key matches any rule
-                var rule = ReplacementRules.FirstOrDefault(r => 
-                {
-                    if (r.Query.StartsWith("$"))
-                    {
-                        return r.Query == fullPath;
-                    }
-                    else
-                    {
-                        return r.Query == key;
-                    }
-                });
-
-                if (rule != null)
-                {
-                    try
-                    {
-                        var replacementNode = JsonNode.Parse(rule.ReplacementValue);
-                        obj[key] = replacementNode;
-                    }
-                    catch
-                    {
-                        // Ignore invalid replacement JSON
-                    }
-                }
-                else
-                {
-                    // Recursively apply to children
-                    if (obj[key] is JsonNode child)
-                    {
-                        ApplyReplacements(child, fullPath);
-                    }
-                }
-            }
-        }
-        else if (node is JsonArray arr)
-        {
-            for (int i = 0; i < arr.Count; i++)
-            {
-                var item = arr[i];
-                if (item != null)
-                {
-                     // Track array index in path, e.g. $.users[0]
-                    var itemPath = $"{currentPath}[{i}]";
-                    ApplyReplacements(item, itemPath);
-                }
-            }
         }
     }
 }

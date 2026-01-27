@@ -6,12 +6,14 @@
         xmlns:local="clr-namespace:JsonEditor"
         xmlns:helpers="clr-namespace:JsonEditor.Helpers"
         mc:Ignorable="d"
-        Title="MainWindow" Height="450" Width="1200"
-        Topmost="{Binding IsTopmost}">
+        Title="Json Editor" Height="600" Width="1000"
+        Style="{StaticResource ModernWindowStyle}"
+        Topmost="{Binding IsTopmost}"
+        Padding="10">
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
     </Window.Resources>
-    <Grid Margin="10">
+    <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
@@ -37,10 +39,12 @@
                 ShowLineNumbers="True"
                 SyntaxHighlighting="Json"
                 FontFamily="Consolas"
-                FontSize="12" />
+                FontSize="12"
+                Background="{StaticResource ControlBackgroundBrush}"
+                Foreground="{StaticResource ForegroundBrush}"/>
         </DockPanel>
 
-        <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" />
+        <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="{StaticResource BorderBrush}"/>
 
         <!-- Formatted -->
         <DockPanel Grid.Column="2">
@@ -51,10 +55,12 @@
                 ShowLineNumbers="True"
                 SyntaxHighlighting="Json"
                 FontFamily="Consolas"
-                FontSize="12" />
+                FontSize="12"
+                Background="{StaticResource ControlBackgroundBrush}"
+                Foreground="{StaticResource ForegroundBrush}"/>
         </DockPanel>
 
-        <GridSplitter Grid.Column="3" Width="5" HorizontalAlignment="Stretch" />
+        <GridSplitter Grid.Column="3" Width="5" HorizontalAlignment="Stretch" Background="{StaticResource BorderBrush}"/>
 
         <!-- Minified -->
         <DockPanel Grid.Column="4">
@@ -76,7 +82,9 @@
                 SyntaxHighlighting="Json"
                 FontFamily="Consolas"
                 FontSize="12" 
-                WordWrap="True"/>
+                WordWrap="True"
+                Background="{StaticResource ControlBackgroundBrush}"
+                Foreground="{StaticResource ForegroundBrush}"/>
         </DockPanel>
 
         <!-- Replacement Rules -->
@@ -92,8 +100,47 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBox Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" ToolTip="Property Name to match" Margin="0,0,5,0" Padding="2"/>
-                                <TextBox Grid.Column="1" Text="{Binding ReplacementValue, UpdateSourceTrigger=PropertyChanged}" ToolTip="Replacement Value (valid JSON)" Margin="0,0,5,0" Padding="2"/>
+
+                                <!-- Query Input & Placeholder -->
+                                <Grid Grid.Column="0" Margin="0,0,5,0">
+                                    <TextBlock Text="$.Property" Foreground="LightGray" VerticalAlignment="Center" Margin="4,2" IsHitTestVisible="False">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Query}" Value="">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Query}" Value="{x:Null}">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBox Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" ToolTip="Property Name to match" Padding="2" Background="Transparent"/>
+                                </Grid>
+
+                                <!-- Replacement Value Input & Placeholder -->
+                                <Grid Grid.Column="1" Margin="0,0,5,0">
+                                    <TextBlock Text="&quot;Value&quot;" Foreground="LightGray" VerticalAlignment="Center" Margin="4,2" IsHitTestVisible="False">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ReplacementValue}" Value="">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding ReplacementValue}" Value="{x:Null}">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBox Text="{Binding ReplacementValue, UpdateSourceTrigger=PropertyChanged}" ToolTip="Replacement Value (valid JSON)" Padding="2" Background="Transparent"/>
+                                </Grid>
+
                                 <Button Grid.Column="2" Content="❌" Command="{Binding DataContext.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Padding="5,0"/>
                             </Grid>
                         </DataTemplate>
