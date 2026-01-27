@@ -1,0 +1,113 @@
+﻿<Window x:Class="JsonEditor.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:local="clr-namespace:JsonEditor"
+        xmlns:helpers="clr-namespace:JsonEditor.Helpers"
+        mc:Ignorable="d"
+        Title="MainWindow" Height="450" Width="1200"
+        Topmost="{Binding IsTopmost}">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
+    </Window.Resources>
+    <Grid Margin="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="5" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="5" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Input -->
+        <DockPanel Grid.Column="0">
+            <Grid DockPanel.Dock="Top" Margin="0,0,0,5">
+                <TextBlock Text="Input JSON" FontWeight="Bold" VerticalAlignment="Center"/>
+                <Button Command="{Binding PasteToInputCommand}" Content="📋 Paste" HorizontalAlignment="Right" Padding="10,2"/>
+            </Grid>
+            <avalonEdit:TextEditor
+                xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit"
+                helpers:TextEditorBehavior.TextBinding="{Binding InputJson, UpdateSourceTrigger=PropertyChanged}"
+                ShowLineNumbers="True"
+                SyntaxHighlighting="Json"
+                FontFamily="Consolas"
+                FontSize="12" />
+        </DockPanel>
+
+        <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" />
+
+        <!-- Formatted -->
+        <DockPanel Grid.Column="2">
+            <TextBlock Text="Formatted JSON" DockPanel.Dock="Top" FontWeight="Bold" Margin="0,0,0,5"/>
+            <avalonEdit:TextEditor
+                xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit"
+                helpers:TextEditorBehavior.TextBinding="{Binding FormattedJson, UpdateSourceTrigger=PropertyChanged}"
+                ShowLineNumbers="True"
+                SyntaxHighlighting="Json"
+                FontFamily="Consolas"
+                FontSize="12" />
+        </DockPanel>
+
+        <GridSplitter Grid.Column="3" Width="5" HorizontalAlignment="Stretch" />
+
+        <!-- Minified -->
+        <DockPanel Grid.Column="4">
+            <Grid DockPanel.Dock="Top" Margin="0,0,0,5">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Minified JSON" FontWeight="Bold" VerticalAlignment="Center"/>
+                <CheckBox Grid.Column="1" Content="Always on Top" IsChecked="{Binding IsTopmost}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                <Button Grid.Column="2" Command="{Binding CopyMinifiedCommand}" Content="📋 Copy" Padding="10,2"/>
+            </Grid>
+            <avalonEdit:TextEditor
+                xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit"
+                helpers:TextEditorBehavior.TextBinding="{Binding MinifiedJson, Mode=OneWay}"
+                IsReadOnly="True"
+                ShowLineNumbers="True"
+                SyntaxHighlighting="Json"
+                FontFamily="Consolas"
+                FontSize="12" 
+                WordWrap="True"/>
+        </DockPanel>
+
+        <!-- Replacement Rules -->
+        <Expander Grid.Row="1" Grid.ColumnSpan="5" Header="Replacement Rules (Auto-overwrite on minify)" Margin="0,5,0,0">
+            <StackPanel Margin="10">
+                <TextBlock Text="Query (Property Name) -> New Value (JSON format)" FontStyle="Italic" Margin="0,0,0,5" Foreground="Gray"/>
+                <ItemsControl ItemsSource="{Binding ReplacementRules}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="150" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" ToolTip="Property Name to match" Margin="0,0,5,0" Padding="2"/>
+                                <TextBox Grid.Column="1" Text="{Binding ReplacementValue, UpdateSourceTrigger=PropertyChanged}" ToolTip="Replacement Value (valid JSON)" Margin="0,0,5,0" Padding="2"/>
+                                <Button Grid.Column="2" Content="❌" Command="{Binding DataContext.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Padding="5,0"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Content="+ Add Rule" Command="{Binding AddRuleCommand}" HorizontalAlignment="Left" Margin="0,5,0,0" Padding="10,2"/>
+            </StackPanel>
+        </Expander>
+
+        <!-- Error Message -->
+        <TextBlock Grid.Row="2" Grid.ColumnSpan="5" 
+                   Text="{Binding ErrorMessage}" 
+                   Foreground="Red" FontWeight="Bold"
+                   Margin="0,5,0,0" TextWrapping="Wrap" 
+                   Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+    </Grid>
+</Window>

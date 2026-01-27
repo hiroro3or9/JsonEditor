@@ -1,0 +1,49 @@
+{
+  "project": "JsonEditor",
+  "version": 1.0,
+  "isActive": true,
+  "developer": {
+    "name": "Antigravity",
+    "skills": [
+      "C#",
+      "WPF",
+      "MVVM",
+      "JSON"
+    ],
+    "profile": {
+      "age": null,
+      "location": "Cloud",
+      "preferences": {
+        "theme": "Dark",
+        "fontSize": 14
+      }
+    }
+  },
+  "features": [
+    {
+      "id": 1,
+      "name": "Format JSON",
+      "description": "インデントをつけて整形します。",
+      "supported_encodings": ["UTF-8", "ASCII"]
+    },
+    {
+      "id": 2,
+      "name": "Minify JSON",
+      "description": "空白を除去して1行にします。",
+      "metrics": {
+        "speed": "Fast",
+        "reliability": 0.99
+      }
+    }
+  ],
+  "test_cases": {
+    "case_1": {
+      "input": "{\"a\":1}",
+      "expected": {
+        "a": 1
+      }
+    },
+    "special_chars": "Line1\nLine2\tTabbed\r\nReturn",
+    "unicode": "こんにちは世界 🌍"
+  }
+}
