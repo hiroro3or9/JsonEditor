@@ -29,12 +29,54 @@ public partial class MainViewModel : ObservableObject
 
     public ObservableCollection<ReplacementRule> ReplacementRules { get; } = new();
 
+    public MainViewModel()
+    {
+        ReplacementRules.CollectionChanged += ReplacementRules_CollectionChanged;
+    }
+
+    private void ReplacementRules_CollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        if (e.OldItems != null)
+        {
+            foreach (System.ComponentModel.INotifyPropertyChanged item in e.OldItems)
+            {
+                item.PropertyChanged -= ReplacementRule_PropertyChanged;
+            }
+        }
+
+        if (e.NewItems != null)
+        {
+            foreach (System.ComponentModel.INotifyPropertyChanged item in e.NewItems)
+            {
+                item.PropertyChanged += ReplacementRule_PropertyChanged;
+            }
+        }
+
+        if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+        {
+            // Ideally we would track all subscribed items to unsubscribe them, 
+            // but for now we'll just subscribe to current items as Reset usually clears everything.
+            // If stricter memory management is needed, we'd need a list of subscribed items.
+            foreach (var item in ReplacementRules)
+            {
+                item.PropertyChanged += ReplacementRule_PropertyChanged;
+            }
+        }
+        
+        // Trigger update when list changes (Add/Remove)
+        UpdateMinifiedJson(FormattedJson);
+    }
+
+    private void ReplacementRule_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        UpdateMinifiedJson(FormattedJson);
+    }
+
     [RelayCommand]
     private void AddRule()
     {
-        ReplacementRules.Add(new ReplacementRule { Query = "$.", ReplacementValue = "" });
-        // Trigger update to apply new rule immediately
-        UpdateMinifiedJson(FormattedJson);
+        ReplacementRules.Add(new ReplacementRule { Query = "", ReplacementValue = "" });
+        // Update is now handled by CollectionChanged
     }
 
     [RelayCommand]
@@ -43,7 +85,6 @@ public partial class MainViewModel : ObservableObject
         if (ReplacementRules.Contains(rule))
         {
             ReplacementRules.Remove(rule);
-            UpdateMinifiedJson(FormattedJson);
         }
     }
 

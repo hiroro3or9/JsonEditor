@@ -5,156 +5,254 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:JsonEditor"
         xmlns:helpers="clr-namespace:JsonEditor.Helpers"
+        xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit"
         mc:Ignorable="d"
-        Title="Json Editor" Height="600" Width="1000"
+        Title="Json Editor" Height="650" Width="1100"
         Style="{StaticResource ModernWindowStyle}"
         Topmost="{Binding IsTopmost}"
-        Padding="10">
+        Padding="15">
+
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
+        
+        <!-- Editor Card Style -->
+        <Style x:Key="EditorCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Effect">
+                <Setter.Value>
+                    <DropShadowEffect Color="#E0E0E0" BlurRadius="15" ShadowDepth="4" Direction="270" Opacity="0.5"/>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Header Text Style -->
+        <Style x:Key="SectionHeaderStyle" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource MainFont}"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource HeadingForegroundBrush}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
     </Window.Resources>
+
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" /> <!-- Editors -->
+            <RowDefinition Height="Auto" /> <!-- Replacement Rules -->
+            <RowDefinition Height="Auto" /> <!-- Error Message -->
         </Grid.RowDefinitions>
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="5" />
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="5" />
-            <ColumnDefinition Width="*" />
-        </Grid.ColumnDefinitions>
 
-        <!-- Input -->
-        <DockPanel Grid.Column="0">
-            <Grid DockPanel.Dock="Top" Margin="0,0,0,5">
-                <TextBlock Text="Input JSON" FontWeight="Bold" VerticalAlignment="Center"/>
-                <Button Command="{Binding PasteToInputCommand}" Content="📋 Paste" HorizontalAlignment="Right" Padding="10,2"/>
-            </Grid>
-            <avalonEdit:TextEditor
-                xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit"
-                helpers:TextEditorBehavior.TextBinding="{Binding InputJson, UpdateSourceTrigger=PropertyChanged}"
-                ShowLineNumbers="True"
-                SyntaxHighlighting="Json"
-                FontFamily="Consolas"
-                FontSize="12"
-                Background="{StaticResource ControlBackgroundBrush}"
-                Foreground="{StaticResource ForegroundBrush}"/>
-        </DockPanel>
+        <!-- Main Content Area -->
+        <!-- Main Content Area -->
+        <Grid Grid.Row="0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/> <!-- Headers -->
+                <RowDefinition Height="*"/>    <!-- Editors -->
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="15" /> <!-- Spacer -->
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="15" /> <!-- Spacer -->
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
 
-        <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="{StaticResource BorderBrush}"/>
+            <!-- Input Column Header -->
+            <DockPanel Grid.Row="0" Grid.Column="0" LastChildFill="False" Margin="0,0,0,8">
+                <TextBlock Text="Input JSON" Style="{StaticResource SectionHeaderStyle}" VerticalAlignment="Center"/>
+                <Button Command="{Binding PasteToInputCommand}" Style="{StaticResource SecondaryButtonStyle}" DockPanel.Dock="Right" ToolTip="Paste from Clipboard">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource Icon.Paste}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="14" Height="14" Stretch="Uniform"/>
+                        <TextBlock Text="Paste" Margin="6,0,0,0"/>
+                    </StackPanel>
+                </Button>
+            </DockPanel>
 
-        <!-- Formatted -->
-        <DockPanel Grid.Column="2">
-            <TextBlock Text="Formatted JSON" DockPanel.Dock="Top" FontWeight="Bold" Margin="0,0,0,5"/>
-            <avalonEdit:TextEditor
-                xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit"
-                helpers:TextEditorBehavior.TextBinding="{Binding FormattedJson, UpdateSourceTrigger=PropertyChanged}"
-                ShowLineNumbers="True"
-                SyntaxHighlighting="Json"
-                FontFamily="Consolas"
-                FontSize="12"
-                Background="{StaticResource ControlBackgroundBrush}"
-                Foreground="{StaticResource ForegroundBrush}"/>
-        </DockPanel>
+            <!-- Input Editor Card -->
+            <Border Grid.Row="1" Grid.Column="0" Style="{StaticResource EditorCardStyle}">
+                <avalonEdit:TextEditor
+                    helpers:TextEditorBehavior.TextBinding="{Binding InputJson, UpdateSourceTrigger=PropertyChanged}"
+                    helpers:TextEditorBehavior.ReplacementRules="{Binding ReplacementRules}"
+                    ShowLineNumbers="True"
+                    SyntaxHighlighting="Json"
+                    FontFamily="{StaticResource CodeFont}"
+                    FontSize="13"
+                    Background="Transparent"
+                    Foreground="{StaticResource ForegroundBrush}"
+                    BorderThickness="0"
+                    Padding="10"/>
+            </Border>
 
-        <GridSplitter Grid.Column="3" Width="5" HorizontalAlignment="Stretch" Background="{StaticResource BorderBrush}"/>
+            <!-- Formatted Column Header -->
+            <DockPanel Grid.Row="0" Grid.Column="2" LastChildFill="False" Margin="0,0,0,8">
+                <TextBlock Text="Formatted" Style="{StaticResource SectionHeaderStyle}" VerticalAlignment="Center"/>
+                <Path Data="M0,0 L4,4 L0,8" Stroke="{StaticResource AccentSolidBrush}" StrokeThickness="2" Margin="8,0,0,0" VerticalAlignment="Center" Opacity="0.5"/>
+            </DockPanel>
 
-        <!-- Minified -->
-        <DockPanel Grid.Column="4">
-            <Grid DockPanel.Dock="Top" Margin="0,0,0,5">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="Minified JSON" FontWeight="Bold" VerticalAlignment="Center"/>
-                <CheckBox Grid.Column="1" Content="Always on Top" IsChecked="{Binding IsTopmost}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-                <Button Grid.Column="2" Command="{Binding CopyMinifiedCommand}" Content="📋 Copy" Padding="10,2"/>
-            </Grid>
-            <avalonEdit:TextEditor
-                xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit"
-                helpers:TextEditorBehavior.TextBinding="{Binding MinifiedJson, Mode=OneWay}"
-                IsReadOnly="True"
-                ShowLineNumbers="True"
-                SyntaxHighlighting="Json"
-                FontFamily="Consolas"
-                FontSize="12" 
-                WordWrap="True"
-                Background="{StaticResource ControlBackgroundBrush}"
-                Foreground="{StaticResource ForegroundBrush}"/>
-        </DockPanel>
+            <!-- Formatted Editor Card -->
+            <Border Grid.Row="1" Grid.Column="2" Style="{StaticResource EditorCardStyle}">
+                <avalonEdit:TextEditor
+                    helpers:TextEditorBehavior.TextBinding="{Binding FormattedJson, UpdateSourceTrigger=PropertyChanged}"
+                    helpers:TextEditorBehavior.ReplacementRules="{Binding ReplacementRules}"
+                    ShowLineNumbers="True"
+                    SyntaxHighlighting="Json"
+                    FontFamily="{StaticResource CodeFont}"
+                    FontSize="13"
+                    Background="Transparent"
+                    Foreground="{StaticResource ForegroundBrush}"
+                    BorderThickness="0"
+                    Padding="10"/>
+            </Border>
 
-        <!-- Replacement Rules -->
-        <Expander Grid.Row="1" Grid.ColumnSpan="5" Header="Replacement Rules (Auto-overwrite on minify)" Margin="0,5,0,0">
-            <StackPanel Margin="10">
-                <TextBlock Text="Query (Property Name) -> New Value (JSON format)" FontStyle="Italic" Margin="0,0,0,5" Foreground="Gray"/>
-                <ItemsControl ItemsSource="{Binding ReplacementRules}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Grid Margin="0,2">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="150" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
+            <!-- Minified Column Header -->
+            <DockPanel Grid.Row="0" Grid.Column="4" LastChildFill="False" Margin="0,0,0,8">
+                <TextBlock Text="Minified" Style="{StaticResource SectionHeaderStyle}" VerticalAlignment="Center"/>
+                
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <CheckBox Content="📌 Topmost" IsChecked="{Binding IsTopmost}" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="Keep window on top"/>
+                    <Button Command="{Binding CopyMinifiedCommand}" Style="{StaticResource PrimaryButtonStyle}" ToolTip="Copy Minified JSON">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource Icon.Copy}" Fill="White" Width="14" Height="14" Stretch="Uniform"/>
+                            <TextBlock Text="Copy" Margin="6,0,0,0"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </DockPanel>
 
-                                <!-- Query Input & Placeholder -->
-                                <Grid Grid.Column="0" Margin="0,0,5,0">
-                                    <TextBlock Text="$.Property" Foreground="LightGray" VerticalAlignment="Center" Margin="4,2" IsHitTestVisible="False">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding Query}" Value="">
-                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding Query}" Value="{x:Null}">
-                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                    <TextBox Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" ToolTip="Property Name to match" Padding="2" Background="Transparent"/>
+            <!-- Minified Editor Card -->
+            <Border Grid.Row="1" Grid.Column="4" Style="{StaticResource EditorCardStyle}">
+                <avalonEdit:TextEditor
+                    helpers:TextEditorBehavior.TextBinding="{Binding MinifiedJson, Mode=OneWay}"
+                    helpers:TextEditorBehavior.ReplacementRules="{Binding ReplacementRules}"
+                    IsReadOnly="True"
+                    ShowLineNumbers="True"
+                    SyntaxHighlighting="Json"
+                    FontFamily="{StaticResource CodeFont}"
+                    FontSize="13" 
+                    WordWrap="True"
+                    Background="Transparent"
+                    Foreground="{StaticResource ForegroundBrush}"
+                    BorderThickness="0"
+                    Padding="10"/>
+            </Border>
+        </Grid>
+
+        <!-- Replacement Rules Section -->
+        <Border Grid.Row="1" Margin="0,20,0,0" Background="{StaticResource InformationBackgroundBrush}" CornerRadius="12" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+            <Expander Header="Replacement Rules" Margin="5" Padding="5">
+                <StackPanel Margin="10,0,10,10">
+                    <TextBlock Text="Define properties to automatically replace with new values during minification." 
+                               Foreground="{StaticResource MutedForegroundBrush}" FontSize="12" Margin="0,0,0,10"/>
+                    
+                    <!-- Table Header -->
+                    <Grid Margin="0,0,0,5" Opacity="0.7">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="200" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="PROPERTY NAME (QUERY)" FontSize="11" FontWeight="Bold"/>
+                        <TextBlock Grid.Column="1" Text="NEW VALUE (JSON)" FontSize="11" FontWeight="Bold"/>
+                    </Grid>
+
+                    <ItemsControl ItemsSource="{Binding ReplacementRules}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="200" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- Query Input -->
+                                    <Grid Grid.Column="0" Margin="0,0,10,0">
+                                        <TextBox Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" 
+                                                 Padding="8,6" Background="White"/>
+                                        <TextBlock Text="$.property" IsHitTestVisible="False" Foreground="#CCC" VerticalAlignment="Center" Margin="10,0,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Query}" Value="">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Query}" Value="{x:Null}">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+
+                                    <!-- Replacement Value Input -->
+                                    <Grid Grid.Column="1" Margin="0,0,10,0">
+                                        <TextBox Text="{Binding ReplacementValue, UpdateSourceTrigger=PropertyChanged}" 
+                                                 Padding="8,6" Background="White"/>
+                                        <TextBlock Text="&quot;value&quot;" IsHitTestVisible="False" Foreground="#CCC" VerticalAlignment="Center" Margin="10,0,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding ReplacementValue}" Value="">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding ReplacementValue}" Value="{x:Null}">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+
+                                    <!-- Delete Button -->
+                                    <Button Grid.Column="2" 
+                                            Command="{Binding DataContext.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}" 
+                                            CommandParameter="{Binding}"
+                                            Style="{StaticResource IconButtonStyle}"
+                                            ToolTip="Remove Rule"
+                                            Foreground="{StaticResource ErrorBrush}">
+                                        <Path Data="{StaticResource Icon.Delete}" Fill="#FF5252" Width="14" Height="14" Stretch="Uniform"/>
+                                    </Button>
                                 </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
 
-                                <!-- Replacement Value Input & Placeholder -->
-                                <Grid Grid.Column="1" Margin="0,0,5,0">
-                                    <TextBlock Text="&quot;Value&quot;" Foreground="LightGray" VerticalAlignment="Center" Margin="4,2" IsHitTestVisible="False">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding ReplacementValue}" Value="">
-                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding ReplacementValue}" Value="{x:Null}">
-                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                    <TextBox Text="{Binding ReplacementValue, UpdateSourceTrigger=PropertyChanged}" ToolTip="Replacement Value (valid JSON)" Padding="2" Background="Transparent"/>
-                                </Grid>
+                    <Button Command="{Binding AddRuleCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Margin="0,10,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource Icon.Add}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="12" Height="12" Stretch="Uniform"/>
+                            <TextBlock Text="Add Rule" Margin="6,0,0,0"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Expander>
+        </Border>
 
-                                <Button Grid.Column="2" Content="❌" Command="{Binding DataContext.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Padding="5,0"/>
-                            </Grid>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                <Button Content="+ Add Rule" Command="{Binding AddRuleCommand}" HorizontalAlignment="Left" Margin="0,5,0,0" Padding="10,2"/>
+        <!-- Error Message Notification -->
+        <Border Grid.Row="2" 
+                CornerRadius="8" 
+                Background="#FFEBEE" 
+                BorderBrush="{StaticResource ErrorBrush}" 
+                BorderThickness="1" 
+                Margin="0,15,0,0" 
+                Padding="12"
+                Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <StackPanel Orientation="Horizontal">
+                <Path Data="M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M13,17H11V15H13V17M13,13H11V7H13V13Z" 
+                      Fill="{StaticResource ErrorBrush}" 
+                      Width="16" Height="16" 
+                      Stretch="Uniform" 
+                      Margin="0,0,10,0" VerticalAlignment="Top"/>
+                <TextBlock Text="{Binding ErrorMessage}" Foreground="{StaticResource ErrorBrush}" FontWeight="Medium" TextWrapping="Wrap"/>
             </StackPanel>
-        </Expander>
+        </Border>
 
-        <!-- Error Message -->
-        <TextBlock Grid.Row="2" Grid.ColumnSpan="5" 
-                   Text="{Binding ErrorMessage}" 
-                   Foreground="Red" FontWeight="Bold"
-                   Margin="0,5,0,0" TextWrapping="Wrap" 
-                   Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
     </Grid>
 </Window>
