@@ -1,4 +1,5 @@
 using ICSharpCode.AvalonEdit;
+using ICSharpCode.AvalonEdit.Folding;
 using ICSharpCode.AvalonEdit.Rendering;
 using JsonEditor.Models;
 using System.Collections.ObjectModel;
@@ -17,6 +18,9 @@ public class TextEditorBehavior
     // Store CancellationTokenSources for each editor instance
     private static readonly ConditionalWeakTable<TextEditor, CancellationTokenSource> _tokenParseCts = new();
     private static readonly ConditionalWeakTable<TextEditor, CancellationTokenSource> _pathUpdateCts = new();
+    private static readonly ConditionalWeakTable<TextEditor, CancellationTokenSource> _foldingUpdateCts = new();
+    private static readonly ConditionalWeakTable<TextEditor, FoldingManager> _foldingManagers = new();
+    private static readonly ConditionalWeakTable<TextEditor, BraceFoldingStrategy> _foldingStrategies = new();
 
     #region TextBinding
 
@@ -53,6 +57,7 @@ public class TextEditorBehavior
             editor.TextChanged += TextEditor_TextChanged;
             
             TriggerTokenUpdate(editor);
+            TriggerFoldingUpdate(editor);
         }
     }
 
@@ -67,6 +72,7 @@ public class TextEditorBehavior
             // Debounce path update as well
             TriggerPathUpdate(editor);
             TriggerTokenUpdate(editor);
+            TriggerFoldingUpdate(editor);
         }
     }
 
@@ -312,6 +318,100 @@ public class TextEditorBehavior
         catch
         {
              // Ignore
+        }
+    }
+
+    #endregion
+
+    #region Folding
+
+    public static readonly DependencyProperty EnableFoldingProperty =
+        DependencyProperty.RegisterAttached(
+            "EnableFolding",
+            typeof(bool),
+            typeof(TextEditorBehavior),
+            new PropertyMetadata(false, OnEnableFoldingChanged));
+
+    public static bool GetEnableFolding(DependencyObject d)
+    {
+        return (bool)d.GetValue(EnableFoldingProperty);
+    }
+
+    public static void SetEnableFolding(DependencyObject d, bool value)
+    {
+        d.SetValue(EnableFoldingProperty, value);
+    }
+
+    private static void OnEnableFoldingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is TextEditor editor)
+        {
+            if ((bool)e.NewValue)
+            {
+                InstallFolding(editor);
+            }
+            else
+            {
+                UninstallFolding(editor);
+            }
+        }
+    }
+
+    private static void InstallFolding(TextEditor editor)
+    {
+        if (_foldingManagers.TryGetValue(editor, out _)) return;
+
+        var foldingManager = FoldingManager.Install(editor.TextArea);
+        var strategy = new BraceFoldingStrategy();
+        
+        _foldingManagers.Add(editor, foldingManager);
+        _foldingStrategies.Add(editor, strategy);
+
+        // Initial update
+        strategy.UpdateFoldings(foldingManager, editor.Document);
+    }
+
+    private static void UninstallFolding(TextEditor editor)
+    {
+        if (_foldingManagers.TryGetValue(editor, out var manager))
+        {
+            FoldingManager.Uninstall(manager);
+            _foldingManagers.Remove(editor);
+            _foldingStrategies.Remove(editor);
+        }
+    }
+
+    private static async void TriggerFoldingUpdate(TextEditor editor)
+    {
+        if (!GetEnableFolding(editor)) return;
+
+        if (_foldingUpdateCts.TryGetValue(editor, out var existingCts))
+        {
+            existingCts.Cancel();
+        }
+
+        var cts = new CancellationTokenSource();
+        _foldingUpdateCts.Remove(editor);
+        _foldingUpdateCts.Add(editor, cts);
+        
+        var token = cts.Token;
+
+        try
+        {
+            await Task.Delay(500, token); // Slower debounce for folding
+            if (token.IsCancellationRequested) return;
+
+            if (_foldingManagers.TryGetValue(editor, out var manager) && 
+                _foldingStrategies.TryGetValue(editor, out var strategy))
+            {
+                // Must run on UI thread as manager updates UI
+                strategy.UpdateFoldings(manager, editor.Document);
+            }
+        }
+        catch (TaskCanceledException) { }
+        catch
+        {
+            // Ignore
         }
     }
 
