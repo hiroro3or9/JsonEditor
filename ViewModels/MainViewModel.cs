@@ -38,6 +38,22 @@ public partial class MainViewModel : ObservableObject
 
     public ObservableCollection<ReplacementRule> ReplacementRules { get; } = new();
 
+    private CancellationTokenSource? _formatCts;
+    private CancellationTokenSource? _minifyCts;
+
+    // Reuse options
+    private static readonly JsonSerializerOptions _formatOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
+    };
+
+    private static readonly JsonSerializerOptions _minifyOptions = new()
+    {
+        WriteIndented = false,
+        Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
+    };
+
     public MainViewModel()
     {
         ReplacementRules.CollectionChanged += ReplacementRules_CollectionChanged;
@@ -64,29 +80,24 @@ public partial class MainViewModel : ObservableObject
 
         if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
         {
-            // Ideally we would track all subscribed items to unsubscribe them, 
-            // but for now we'll just subscribe to current items as Reset usually clears everything.
-            // If stricter memory management is needed, we'd need a list of subscribed items.
             foreach (var item in ReplacementRules)
             {
                 item.PropertyChanged += ReplacementRule_PropertyChanged;
             }
         }
         
-        // Trigger update when list changes (Add/Remove)
-        UpdateMinifiedJson(FormattedJson);
+        TriggerMinifyUpdate();
     }
 
     private void ReplacementRule_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        UpdateMinifiedJson(FormattedJson);
+        TriggerMinifyUpdate();
     }
 
     [RelayCommand]
     private void AddRule()
     {
         ReplacementRules.Add(new ReplacementRule { Query = "", ReplacementValue = "" });
-        // Update is now handled by CollectionChanged
     }
 
     [RelayCommand]
@@ -132,7 +143,6 @@ public partial class MainViewModel : ObservableObject
             CurrentJsonPath = "Copied to clipboard!";
             await Task.Delay(500);
 
-            // Restore only if it hasn't changed (user didn't move cursor)
             if (CurrentJsonPath == "Copied to clipboard!")
             {
                 CurrentJsonPath = path;
@@ -143,73 +153,137 @@ public partial class MainViewModel : ObservableObject
     partial void OnInputJsonChanged(string value)
     {
         ErrorMessage = string.Empty;
-        UpdateFormattedJson(value);
+        TriggerFormatUpdate(value);
     }
 
     partial void OnFormattedJsonChanged(string value)
     {
         ErrorMessage = string.Empty;
-        UpdateMinifiedJson(value);
+        TriggerMinifyUpdate();
     }
 
-    private void UpdateFormattedJson(string json)
+    private async void TriggerFormatUpdate(string json)
     {
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            FormattedJson = string.Empty;
-            ErrorMessage = string.Empty;
-            return;
-        }
+        _formatCts?.Cancel();
+        _formatCts = new CancellationTokenSource();
+        var token = _formatCts.Token;
 
         try
         {
-            using var doc = JsonDocument.Parse(json);
-            var formatOptions = new JsonSerializerOptions 
-            { 
-                WriteIndented = true,
-                Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
-            };
-            FormattedJson = JsonSerializer.Serialize(doc.RootElement, formatOptions);
-            ErrorMessage = string.Empty;
-        }
-        catch (JsonException ex)
-        {
-            // Do not clear FormattedJson to avoid flickering if user is typing
-            ErrorMessage = $"Error: {ex.Message}";
-        }
-    }
+            // Debounce
+            await Task.Delay(300, token);
 
-    private void UpdateMinifiedJson(string json)
-    {
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            MinifiedJson = string.Empty;
-            ErrorMessage = string.Empty;
-            return;
-        }
+            if (token.IsCancellationRequested) return;
 
-        try
-        {
-            // Parse as JsonNode to allow modification
-            var node = JsonNode.Parse(json);
-            
-            if (node != null && ReplacementRules.Count > 0)
+            if (string.IsNullOrWhiteSpace(json))
             {
-                Helpers.JsonReplacer.ApplyReplacements(node, ReplacementRules);
+                FormattedJson = string.Empty;
+                ErrorMessage = string.Empty;
+                return;
             }
 
-            var minifyOptions = new JsonSerializerOptions 
-            { 
-                WriteIndented = false,
-                Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
-            };
-            MinifiedJson = node?.ToJsonString(minifyOptions) ?? string.Empty;
-            ErrorMessage = string.Empty;
+            // Run heavy parsing in background
+            var result = await Task.Run(() => 
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(json);
+                    var formatted = JsonSerializer.Serialize(doc.RootElement, _formatOptions);
+                    return (Formatted: formatted, Error: string.Empty);
+                }
+                catch (JsonException ex)
+                {
+                    return (Formatted: (string?)null, Error: $"Error: {ex.Message}");
+                }
+            }, token);
+
+            if (token.IsCancellationRequested) return;
+
+            if (result.Error != string.Empty)
+            {
+                ErrorMessage = result.Error;
+                // Keep old formatted JSON content on error to avoid flickering? 
+                // Or maybe don't update it. 
+                // Original logic: "Do not clear FormattedJson"
+            }
+            else if (result.Formatted != null)
+            {
+                FormattedJson = result.Formatted;
+                ErrorMessage = string.Empty; // Clear error on success
+            }
         }
-        catch (JsonException ex)
+        catch (TaskCanceledException)
         {
-            // Do not clear MinifiedJson to avoid flickering
-             ErrorMessage = $"Error: {ex.Message}";
+            // Ignore
+        }
+    }
+
+    private async void TriggerMinifyUpdate()
+    {
+        _minifyCts?.Cancel();
+        _minifyCts = new CancellationTokenSource();
+        var token = _minifyCts.Token;
+        var json = FormattedJson;
+        // Snapshot rules to avoid thread safety issues if Collection changes during run
+        // Though UI changes happen on UI thread, Task.Run runs elsewhere.
+        // We should serialize rules or copy them.
+        var rulesSnapshot = ReplacementRules.ToList();
+
+        try
+        {
+            // Debounce slightly shorter for chained updates
+            await Task.Delay(200, token);
+
+            if (token.IsCancellationRequested) return;
+
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                MinifiedJson = string.Empty;
+                return;
+            }
+
+            var result = await Task.Run(() =>
+            {
+                try
+                {
+                    var node = JsonNode.Parse(json);
+                    if (node != null && rulesSnapshot.Count > 0)
+                    {
+                        // Pass snapshot ObservableCollection? No, apply API takes collection.
+                        // We need to change ApplyReplacements to take IEnumerable or List.
+                        // But for now let's just create a new ObservableCollection or modify the helper.
+                        // Or just pass the list, but helper expects ObservableCollection.
+                        // Let's assume helper needs update or we wrap it.
+                        // Actually Helper signature is ObservableCollection<replacementRule>.
+                        // We can't pass List. Let's make a new OC.
+                        var rulesOC = new ObservableCollection<ReplacementRule>(rulesSnapshot);
+                        Helpers.JsonReplacer.ApplyReplacements(node, rulesOC);
+                    }
+                    
+                    var minified = node?.ToJsonString(_minifyOptions) ?? string.Empty;
+                    return (Minified: minified, Error: string.Empty);
+                }
+                catch (JsonException ex)
+                {
+                    return (Minified: (string?)null, Error: $"Error: {ex.Message}");
+                }
+            }, token);
+
+            if (token.IsCancellationRequested) return;
+
+            if (result.Error != string.Empty)
+            {
+                ErrorMessage = result.Error;
+            }
+            else if (result.Minified != null)
+            {
+                MinifiedJson = result.Minified;
+            }
+        }
+        catch (TaskCanceledException)
+        {
+            // Ignore
         }
     }
 }
+
