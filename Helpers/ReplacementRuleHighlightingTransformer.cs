@@ -7,22 +7,24 @@ using System.Windows;
 
 namespace JsonEditor.Helpers;
 
+/// <summary>
+/// 置換ルールに基づいてJSONエディタ内のテキストをハイライトするクラスです。
+/// </summary>
 public class ReplacementRuleHighlightingTransformer : DocumentColorizingTransformer
 {
     private readonly ObservableCollection<ReplacementRule> _rules;
     private List<JsonPathHelper.JsonTokenInfo> _cachedTokens = new();
     private string _lastText = string.Empty;
 
-    // Hardcoded highlight brush for now (Light Goldenrod Yellow-ish with opacity)
-    // Using a solid color that stands out but isn't too aggressive.
-    private static readonly SolidColorBrush HighlightBrush = new SolidColorBrush(Color.FromArgb(100, 255, 235, 59)); // Material Yellow 500 equivalent approx with transparency
+    // ハイライト用のブラシ（やや透明な薄黄色）
+    // あまり主張しすぎないが見やすい色を使用。
+    private static readonly SolidColorBrush HighlightBrush = new SolidColorBrush(Color.FromArgb(100, 255, 235, 59)); // Material Yellow 500 相当
 
     public ReplacementRuleHighlightingTransformer(ObservableCollection<ReplacementRule> rules)
     {
         _rules = rules;
-        // Should subscribe to changes via the behavior or owner, but for now we rely on explicit Redraw requests triggering Colorize.
-        // However, actually calculating tokens is heavy, so we should cache if possible, 
-        // OR re-parse only when text changes.
+        // 本来はBehaviorやOwner経由で変更を購読すべきだが、現在は明示的な再描画リクエストに依存している。
+        // トークン計算は重いためキャッシュしているが、テキスト変更時のみ再解析を行うべき。
         HighlightBrush.Freeze();
     }
 
@@ -30,17 +32,17 @@ public class ReplacementRuleHighlightingTransformer : DocumentColorizingTransfor
     {
         if (_rules.Count == 0 || CurrentContext == null || CurrentContext.Document == null) return;
 
-        // Use cached tokens directly without parsing here
+        // ここでは解析を行わず、キャッシュされたトークンを直接使用する
         
         int lineStartOffset = line.Offset;
         int lineEndOffset = line.EndOffset;
 
         foreach (var token in _cachedTokens)
         {
-            // Only care about Property Names
+            // プロパティ名のみ対象とする
             if (!token.IsPropertyName) continue;
 
-            // Check if this token's path matches any rule
+            // このトークンのパスがいずれかのルールに一致するか確認
             bool matches = false;
             foreach (var rule in _rules)
             {
@@ -48,7 +50,7 @@ public class ReplacementRuleHighlightingTransformer : DocumentColorizingTransfor
 
                 if (rule.Query.StartsWith("$"))
                 {
-                    // Strict match
+                    // 完全一致
                     if (rule.Query == token.Path)
                     {
                         matches = true;
@@ -57,7 +59,7 @@ public class ReplacementRuleHighlightingTransformer : DocumentColorizingTransfor
                 }
                 else
                 {
-                    // Simple property name match
+                    // 単純なプロパティ名の一致
                     if (token.Path.EndsWith($".{rule.Query}") || token.Path == $"$.{rule.Query}")
                     {
                         matches = true;

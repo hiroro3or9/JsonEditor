@@ -6,22 +6,22 @@ using System.Collections.Generic;
 namespace JsonEditor.Helpers;
 
 /// <summary>
-/// Allows producing foldings from a document based on braces.
+/// ブレース（括弧）に基づいてドキュメントの折り畳み（フォールディング）を生成するクラスです。
 /// </summary>
 public class BraceFoldingStrategy
 {
     /// <summary>
-    /// Gets/Sets the opening brace. The default value is '{'.
+    /// 開始ブレースを取得または設定します。デフォルトは '{' です。
     /// </summary>
     public char OpeningBrace { get; set; } = '{';
 
     /// <summary>
-    /// Gets/Sets the closing brace. The default value is '}'.
+    /// 終了ブレースを取得または設定します。デフォルトは '}' です。
     /// </summary>
     public char ClosingBrace { get; set; } = '}';
 
     /// <summary>
-    /// UpdateFoldings method
+    /// 折り畳み情報を更新します。
     /// </summary>
     public void UpdateFoldings(FoldingManager manager, TextDocument document)
     {
@@ -30,7 +30,7 @@ public class BraceFoldingStrategy
     }
 
     /// <summary>
-    /// CreateNewFoldings method
+    /// 新しい折り畳み情報を作成します。
     /// </summary>
     public IEnumerable<NewFolding> CreateNewFoldings(TextDocument document, out int firstErrorOffset)
     {
@@ -39,7 +39,7 @@ public class BraceFoldingStrategy
     }
 
     /// <summary>
-    /// CreateNewFoldings method
+    /// 新しい折り畳み情報を作成します。
     /// </summary>
     public IEnumerable<NewFolding> CreateNewFoldings(TextDocument document)
     {
@@ -47,12 +47,11 @@ public class BraceFoldingStrategy
 
         Stack<int> startOffsets = [];
         
-        // Simple brace searching
-        // Note: This is a basic implementation and might be fooled by braces inside strings.
-        // For a robust JSON implementation, a proper tokenizer would be better, 
-        // but for this task, we'll try to at least skip strings if possible or keep it simple first.
+        // シンプルなブレース検索
+        // NOTE: これは非常に基本的な実装であり、文字列内のブレースなどで誤判定する可能性があります。
+        // 堅牢なJSON実装にするには適切なトークナイザが必要ですが、
+        // ここでは文字列をスキップする簡易的なスキャンを実装します。
         
-        // Let's try a slightly smarter scan that skips strings.
         bool inString = false;
         bool inEscape = false;
 
@@ -92,17 +91,16 @@ public class BraceFoldingStrategy
                 if (startOffsets.Count > 0)
                 {
                     int start = startOffsets.Pop();
-                    // Match type check?
-                    // Ideally we should check if popped was '{' for '}' and '[' for ']'.
-                    // But since we use a single stack, we assume valid JSON structure or close enough.
-                    // To be safer, we could peek, but let's assume well-formed-ish.
+                    // マッチタイプチェックについて:
+                    // 本来は '{' に対して '}'、'[' に対して ']' であるかを確認すべきだが、
+                    // ここでは単一スタックを使用しており、JSON構造が概ね正しいと仮定する。
                     
-                    // Only fold if it spans multiple lines? Or just always?
-                    // Usually folding is nice if it hides something.
+                    // 複数行にまたがる場合のみ折り畳むなどの制御も可能だが、
+                    // 現状はすべて折り畳み対象とする。
                     
                     if (start < document.TextLength && i < document.TextLength)
                     {
-                        // Get text to check match type if we want to be strict
+                        // 厳密なチェック用に入力文字を取得
                         char startChar = document.GetCharAt(start);
                         bool match = (startChar == '{' && c == '}') || (startChar == '[' && c == ']');
                         

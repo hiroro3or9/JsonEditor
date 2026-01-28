@@ -69,13 +69,13 @@ public partial class MainWindow : Window
     {
         if (msg == WM_GETMINMAXINFO)
         {
-            // We need to tell the system what our minimum and maximum dimensions are.
-            // The default implementation of WPF doesn't handle this correctly for WindowStyle=None and AllowsTransparency=True
-            // when maximizing on a secondary monitor or when the taskbar is present.
+            // システムにウィンドウの最小・最大サイズを通知する。
+            // WPFのデフォルト実装は、WindowStyle=None かつ AllowsTransparency=True の場合、
+            // セカンダリモニタでの最大化やタスクバーがある環境で正しく動作しないことがあるため。
             
             MINMAXINFO mmi = (MINMAXINFO)System.Runtime.InteropServices.Marshal.PtrToStructure(lParam, typeof(MINMAXINFO))!;
 
-            // Get the monitor that the window is currently on
+            // ウィンドウが現在配置されているモニタを取得
             IntPtr monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
 
             if (monitor != IntPtr.Zero)
@@ -88,13 +88,13 @@ public partial class MainWindow : Window
                 RECT rcWorkArea = monitorInfo.rcWork;
                 RECT rcMonitorArea = monitorInfo.rcMonitor;
 
-                // Set the maximize size to the work area size
+                // 最大化サイズをワークエリア（タスクバーを除いた領域）のサイズに設定
                 mmi.ptMaxPosition.x = Math.Abs(rcWorkArea.left - rcMonitorArea.left);
                 mmi.ptMaxPosition.y = Math.Abs(rcWorkArea.top - rcMonitorArea.top);
                 mmi.ptMaxSize.x = Math.Abs(rcWorkArea.right - rcWorkArea.left);
                 mmi.ptMaxSize.y = Math.Abs(rcWorkArea.bottom - rcWorkArea.top);
 
-                // Set the minimum track size if needed (optional)
+                // 必要であれば最小トラッキングサイズも設定可能（オプション）
                 // mmi.ptMinTrackSize.x = (int)this.MinWidth;
                 // mmi.ptMinTrackSize.y = (int)this.MinHeight;
             }

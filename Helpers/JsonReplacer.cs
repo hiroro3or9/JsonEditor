@@ -5,22 +5,32 @@ using System.Linq;
 
 namespace JsonEditor.Helpers;
 
+/// <summary>
+/// JSONノードに対する置換処理を行うヘルパークラスです。
+/// </summary>
 public static class JsonReplacer
 {
+    /// <summary>
+    /// JSONノードに対して、指定された置換ルールのリストを適用します。
+    /// オブジェクトのプロパティや配列の要素を再帰的に走査して置換を行います。
+    /// </summary>
+    /// <param name="node">置換対象のJSONノード（nullの場合は何もしません）</param>
+    /// <param name="rules">適用する置換ルールのコレクション</param>
+    /// <param name="currentPath">現在のJSONパス（再帰呼び出し用、初期値は"$"）</param>
     public static void ApplyReplacements(JsonNode? node, IEnumerable<ReplacementRule> rules, string currentPath = "$")
     {
         if (node == null || !rules.Any()) return;
 
         if (node is JsonObject obj)
         {
-            // Convert keys to list to allow modification of collection during iteration
+            // コレクション変更時の反復処理エラーを防ぐため、キーをリストに変換
             var keys = obj.Select(x => x.Key).ToList();
             
             foreach (var key in keys)
             {
                 var fullPath = currentPath == "$" ? $"$.{key}" : $"{currentPath}.{key}";
 
-                // Check if this key matches any rule
+                // このキーがルールのいずれかに一致するか確認
                 var rule = rules.FirstOrDefault(r => 
                 {
                     if (r.Query.StartsWith('$'))
@@ -42,12 +52,12 @@ public static class JsonReplacer
                     }
                     catch
                     {
-                        // Ignore invalid replacement JSON
+                        // 無効な置換用JSONは無視する
                     }
                 }
                 else
                 {
-                    // Recursively apply to children
+                    // 子要素に対して再帰的に適用
                     if (obj[key] is JsonNode child)
                     {
                         ApplyReplacements(child, rules, fullPath);
@@ -62,10 +72,10 @@ public static class JsonReplacer
                 var item = arr[i];
                 if (item != null)
                 {
-                     // Track array index in path, e.g. $.users[0]
+                     // 配列インデックスをパスに追加 (例: $.users[0])
                     var itemPath = $"{currentPath}[{i}]";
 
-                    // Check if this path matches any rule
+                    // このパスがルールのいずれかに一致するか確認
                     var rule = rules.FirstOrDefault(r => r.Query == itemPath);
 
                     if (rule != null)
@@ -77,7 +87,7 @@ public static class JsonReplacer
                         }
                         catch
                         {
-                            // Ignore invalid replacement JSON
+                            // 無効な置換用JSONは無視する
                         }
                     }
                     else

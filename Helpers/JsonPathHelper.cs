@@ -14,21 +14,20 @@ public class JsonPathHelper
     }
 
     /// <summary>
-    /// Returns the JSON path at the specified character offset.
+    /// 指定された文字オフセット位置にあるJSONパスを返します。
     /// </summary>
     public static string GetPathAtOffset(string json, int offset)
     {
         if (string.IsNullOrEmpty(json) || offset < 0) return "$";
         if (offset > json.Length) offset = json.Length;
 
-        // Truncate json to the offset to parse up to that point
-        // Note: For valid JSON, truncating it might make it invalid (unexpected end of input).
-        // Using the state-based parser on the full string but stopping at offset is better.
-        // However, Utf8JsonReader doesn't support "stop at offset" easily while keeping valid state if we just feed partial bytes?
-        // Actually, feeding partial bytes of a valid JSON usually results in "read until end" which is fine for our state machine.
+        // 有効なJSONであっても、途中で切り取るとパースエラー（予期せぬ入力終了）になる可能性があります。
+        // そのため、Utf8JsonReaderを使用して先頭から解析を行い、指定されたオフセットに到達した時点で停止する方式を採用しています。
+        // NOTE: 部分的なバイト列を渡した場合でも、Utf8JsonReaderは可能な限り解析を進めるため、このアプローチで問題ありません。
         
-        var jsonBytes = Encoding.UTF8.GetBytes(json); // Get full bytes to ensure no encoding mapping issues
-        // We will read until we pass the offset.
+        var jsonBytes = Encoding.UTF8.GetBytes(json); // エンコーディングの問題を避けるため完全なバイト配列を取得
+        // オフセットを超えるまで読み込む
+
         
         return ParsePathUntilOffset(jsonBytes, json, offset);
     }
@@ -37,7 +36,7 @@ public class JsonPathHelper
     {
         var reader = new Utf8JsonReader(jsonBytes, new JsonReaderOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
         
-        // Stack stores: (Current Path Segment, Is Array context, Current Array Index)
+        // スタックの格納内容: (現在のパスセグメント, 配列コンテキストかどうか, 現在の配列インデックス)
         var stack = new Stack<PathContext>();
         stack.Push(new PathContext { Path = "$", IsArray = false, Index = 0 });
 
@@ -48,14 +47,14 @@ public class JsonPathHelper
         {
             while (reader.Read())
             {
-                // Check if we passed the target offset.
-                // reader.TokenStartIndex is long.
+                // ターゲットオフセットを通過したか確認
                 int tokenCharStart = GetCharIndexFromByteIndex(originalJson, jsonBytes, (int)reader.TokenStartIndex);
                 
                 if (tokenCharStart > targetCharOffset)
                 {
-                    // We went past the cursor. The last known path is likely what we want.
-                    // But if we are IN a token (like a long string), we might want the path of that token.
+                    // カーソル位置を通過した。
+                    // 最後にわかっているパスがおそらく目的のもの。
+                    // ただし、もしトークン内部（長い文字列など）にいる場合は、そのトークンのパスが必要。
                     break;
                 }
 
@@ -122,19 +121,19 @@ public class JsonPathHelper
                     case JsonTokenType.Null:
                          if (currentPropertyName != null)
                          {
-                             // We are at a value of a property. 
-                             // If the cursor is here, we are effectively at "$.propName".
-                             // We can construct the path for this value.
+                             // プロパティの値部分にいる。
+                             // つまり、実質的に "$.propName" にいる状態。
+                             // この値に対するパスを構築する。
                              
                              var parent = stack.Peek();
                              string propPath = parent.Path == "$" 
                                 ? $"$.{currentPropertyName}" 
                                 : $"{parent.Path}.{currentPropertyName}";
                              
-                             // If cursor is on this token, we return this path.
-                             // Since we check tokenCharStart > targetCharOffset at loop start, 
-                             // if we are here, we are AT or BEFORE cursor. 
-                             // Update lastPath to this specific value's path.
+                             // カーソルがこのトークン上にある場合、このパスを返す。
+                             // ループ開始時に tokenCharStart > targetCharOffset をチェックしているので、
+                             // ここに来たということはカーソルは現在位置あるいはそれより前にある。
+                             // lastPath をこの特定の値のパスに更新する。
                              lastPath = propPath;
 
                              currentPropertyName = null;
@@ -160,8 +159,8 @@ public class JsonPathHelper
     }
 
     /// <summary>
-    /// Parses the JSON string and returns a list of tokens with their JSON paths and character offsets.
-    /// This method is robust against invalid JSON to some extent, but designed for valid or mostly-valid JSON.
+    /// JSON文字列を解析し、JSONパスと文字オフセット情報を持つトークンのリストを返します。
+    /// ある程度無効なJSONに対しても堅牢ですが、基本的には有効またはそれに近いJSONを想定しています。
     /// </summary>
     public static List<JsonTokenInfo> ParseJsonPaths(string json)
     {
@@ -179,7 +178,7 @@ public class JsonPathHelper
         var reader = new Utf8JsonReader(jsonBytes, options);
         var pathStack = new Stack<(string Name, bool IsArray, int ArrayIndex)>();
         
-        // Initial root
+        // 初期ルート
         pathStack.Push(("$", false, 0));
 
         try
@@ -246,11 +245,11 @@ public class JsonPathHelper
         var tokens = new List<JsonTokenInfo>();
         var reader = new Utf8JsonReader(jsonBytes, new JsonReaderOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
         
-        // Stack stores: (Current Path Segment, Is Array context, Current Array Index)
+        // スタックの格納内容: (現在のパスセグメント, 配列コンテキストかどうか, 現在の配列インデックス)
         var stack = new Stack<PathContext>();
         stack.Push(new PathContext { Path = "$", IsArray = false, Index = 0 });
 
-        // We also need to track the property name we just encountered to append to path
+        // パスに追加するために、直前に遭遇したプロパティ名を追跡する
         string? currentPropertyName = null;
 
         try
@@ -262,7 +261,7 @@ public class JsonPathHelper
                     case JsonTokenType.PropertyName:
                         currentPropertyName = reader.GetString();
                         
-                        // Calculate the full path for this property
+                        // このプロパティのフルパスを計算
                         var context = stack.Peek();
                         string fullPath;
                         if (context.Path == "$")
@@ -274,27 +273,15 @@ public class JsonPathHelper
                             fullPath = $"{context.Path}.{currentPropertyName}";
                         }
 
-                        // Map byte offset to char offset
+                        // バイトオフセットを文字オフセットに変換
                         long tokenByteStart = reader.TokenStartIndex;
-                        // Calculate length. TokenStartIndex points to the start of the key (including quotes usually? No, checked docs: includes quotes)
-                        // Actually wrapper quotes are included in textual representation but GetString() returns content.
-                        // We need the range in the source text.
-                        // Simple approximation: check source around TokenStartIndex.
-                        
-                        // Precise calculation:
+                        // 長さを計算。TokenStartIndexはキーの開始点（通常引用符を含む）。
+                        // 正確な計算:
                         int charStart = GetCharIndexFromByteIndex(originalJson, jsonBytes, (int)tokenByteStart);
                         
-                        // We want to highlight the property name primarily.
-                        // Length is roughly byte length but needs char adjustment.
-                        // Let's use string length of the property name + 2 (for quotes) as a baseline, 
-                        // but we must be careful about escapes.
-                        // Safer: Use TextSpan from reader if possible? No, we have ValueSpan.
-                        
-                        // For highlighting, we primarily want to identify "This is property 'foo' at path '$.bar.foo'".
-                        // We can just store the property content length approx or recalculate.
-                        // Let's use the actual string length in JSON for now.
-                        // Since we have the reader, we can know where we are.
-                        // The 'reader.TokenStartIndex' is the start. The current position is after the token.
+                        // ハイライト用に、プロパティ名部分の正確な位置と長さを算出します。
+                        // 文字列としてのトークン開始位置から、引用符を含む長さを計算します。
+                        // reader.TokenStartIndex が開始点であり、reader.BytesConsumed がトークン終了直後の位置を示します。
                         int charEnd = GetCharIndexFromByteIndex(originalJson, jsonBytes, (int)reader.BytesConsumed);
                         int length = charEnd - charStart;
 
