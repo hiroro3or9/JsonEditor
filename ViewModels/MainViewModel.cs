@@ -4,6 +4,9 @@ using System.Text.Json;
 using JsonEditor.Models;
 using System.Collections.ObjectModel;
 using System.Text.Json.Nodes;
+using System.Text.Encodings.Web;
+using System.Text.Unicode;
+using System.Threading.Tasks;
 
 namespace JsonEditor.ViewModels;
 
@@ -25,6 +28,12 @@ public partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasError))]
     private string errorMessage = string.Empty;
 
+    [ObservableProperty]
+    private string copyButtonText = "Copy";
+
+    [ObservableProperty]
+    private string currentJsonPath = "$";
+
     public bool HasError => !string.IsNullOrEmpty(ErrorMessage);
 
     public ObservableCollection<ReplacementRule> ReplacementRules { get; } = new();
@@ -32,6 +41,7 @@ public partial class MainViewModel : ObservableObject
     public MainViewModel()
     {
         ReplacementRules.CollectionChanged += ReplacementRules_CollectionChanged;
+        AddRule();
     }
 
     private void ReplacementRules_CollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
@@ -99,11 +109,34 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void CopyMinified()
+    private async Task CopyMinified()
     {
         if (!string.IsNullOrEmpty(MinifiedJson))
         {
             System.Windows.Clipboard.SetText(MinifiedJson);
+            
+            CopyButtonText = "Copied!";
+            await Task.Delay(500);
+            CopyButtonText = "Copy";
+        }
+    }
+
+    [RelayCommand]
+    private async Task CopyPath()
+    {
+        if (CurrentJsonPath != "$" && !CurrentJsonPath.StartsWith("Copied!"))
+        {
+            var path = CurrentJsonPath;
+            System.Windows.Clipboard.SetText(path);
+
+            CurrentJsonPath = "Copied to clipboard!";
+            await Task.Delay(500);
+
+            // Restore only if it hasn't changed (user didn't move cursor)
+            if (CurrentJsonPath == "Copied to clipboard!")
+            {
+                CurrentJsonPath = path;
+            }
         }
     }
 
@@ -131,7 +164,11 @@ public partial class MainViewModel : ObservableObject
         try
         {
             using var doc = JsonDocument.Parse(json);
-            var formatOptions = new JsonSerializerOptions { WriteIndented = true };
+            var formatOptions = new JsonSerializerOptions 
+            { 
+                WriteIndented = true,
+                Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
+            };
             FormattedJson = JsonSerializer.Serialize(doc.RootElement, formatOptions);
             ErrorMessage = string.Empty;
         }
@@ -161,7 +198,11 @@ public partial class MainViewModel : ObservableObject
                 Helpers.JsonReplacer.ApplyReplacements(node, ReplacementRules);
             }
 
-            var minifyOptions = new JsonSerializerOptions { WriteIndented = false };
+            var minifyOptions = new JsonSerializerOptions 
+            { 
+                WriteIndented = false,
+                Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
+            };
             MinifiedJson = node?.ToJsonString(minifyOptions) ?? string.Empty;
             ErrorMessage = string.Empty;
         }

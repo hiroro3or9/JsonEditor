@@ -63,7 +63,26 @@ public static class JsonReplacer
                 {
                      // Track array index in path, e.g. $.users[0]
                     var itemPath = $"{currentPath}[{i}]";
-                    ApplyReplacements(item, rules, itemPath);
+
+                    // Check if this path matches any rule
+                    var rule = rules.FirstOrDefault(r => r.Query == itemPath);
+
+                    if (rule != null)
+                    {
+                        try
+                        {
+                            var replacementNode = JsonNode.Parse(rule.ReplacementValue);
+                            arr[i] = replacementNode;
+                        }
+                        catch
+                        {
+                            // Ignore invalid replacement JSON
+                        }
+                    }
+                    else
+                    {
+                        ApplyReplacements(item, rules, itemPath);
+                    }
                 }
             }
         }

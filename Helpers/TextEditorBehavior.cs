@@ -52,11 +52,82 @@ public class TextEditorBehavior
         }
     }
 
+
+
     private static void TextEditor_TextChanged(object? sender, EventArgs e)
     {
         if (sender is TextEditor editor)
         {
             SetTextBinding(editor, editor.Text);
+            // Also update path when text changes as structure might change
+            UpdateCurrentPath(editor);
+        }
+    }
+
+    #endregion
+
+    #region CurrentPathBinding
+
+    public static readonly DependencyProperty CurrentPathBindingProperty =
+        DependencyProperty.RegisterAttached(
+            "CurrentPathBinding",
+            typeof(string),
+            typeof(TextEditorBehavior),
+            new FrameworkPropertyMetadata(
+                default(string),
+                FrameworkPropertyMetadataOptions.BindsTwoWayByDefault,
+                OnCurrentPathBindingChanged));
+
+    public static string GetCurrentPathBinding(DependencyObject d)
+    {
+        return (string)d.GetValue(CurrentPathBindingProperty);
+    }
+
+    public static void SetCurrentPathBinding(DependencyObject d, string value)
+    {
+        d.SetValue(CurrentPathBindingProperty, value);
+    }
+
+    private static readonly DependencyProperty CaretHandlerProperty =
+        DependencyProperty.RegisterAttached(
+            "CaretHandler",
+            typeof(EventHandler),
+            typeof(TextEditorBehavior),
+            new PropertyMetadata(null));
+
+    private static void OnCurrentPathBindingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is TextEditor editor)
+        {
+            // Event handler registration
+            // We only want to register the handler once when the behavior is attached.
+            // Since this callback also fires when the path changes (due to TwoWay binding or SetValue),
+            // we must check if the handler is already registered.
+            
+            var existingHandler = (EventHandler)editor.GetValue(CaretHandlerProperty);
+            if (existingHandler == null)
+            {
+                // Define handler capturing editor
+                EventHandler newHandler = (s, args) => UpdateCurrentPath(editor);
+                
+                editor.TextArea.Caret.PositionChanged += newHandler;
+                editor.SetValue(CaretHandlerProperty, newHandler);
+            }
+        }
+    }
+
+    private static void UpdateCurrentPath(TextEditor editor)
+    {
+        try
+        {
+            var offset = editor.CaretOffset;
+            var text = editor.Text;
+            var path = JsonPathHelper.GetPathAtOffset(text, offset);
+            SetCurrentPathBinding(editor, path);
+        }
+        catch
+        {
+            // Ignore errors during editing
         }
     }
 
