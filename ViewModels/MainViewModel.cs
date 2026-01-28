@@ -10,38 +10,69 @@ using System.Threading.Tasks;
 
 namespace JsonEditor.ViewModels;
 
+/// <summary>
+/// アプリケーションのメイン画面用ViewModelです。
+/// JSONの入力、整形、最小化、置換ルールの管理を行います。
+/// </summary>
 public partial class MainViewModel : ObservableObject
 {
+    /// <summary>
+    /// 入力された生のJSON文字列です。
+    /// </summary>
     [ObservableProperty]
     private string inputJson = string.Empty;
 
+    /// <summary>
+    /// 整形（Pretty Print）されたJSON文字列です。
+    /// </summary>
     [ObservableProperty]
     private string formattedJson = string.Empty;
 
+    /// <summary>
+    /// 最小化（Minify）され、置換ルールが適用されたJSON文字列です。
+    /// </summary>
     [ObservableProperty]
     private string minifiedJson = string.Empty;
 
+    /// <summary>
+    /// 最前面表示を行うかどうかを示します。
+    /// </summary>
     [ObservableProperty]
     private bool isTopmost;
 
+    /// <summary>
+    /// JSON解析エラー等のメッセージです。
+    /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasError))]
     private string errorMessage = string.Empty;
 
+    /// <summary>
+    /// コピーボタンのテキストです。コピー完了時に一時的に変化します。
+    /// </summary>
     [ObservableProperty]
     private string copyButtonText = "Copy";
 
+    /// <summary>
+    /// 現在のカーソル位置に対応するJSONパスです。
+    /// </summary>
     [ObservableProperty]
     private string currentJsonPath = "$";
 
+    /// <summary>
+    /// エラーが発生しているかどうかを示します。
+    /// </summary>
     public bool HasError => !string.IsNullOrEmpty(ErrorMessage);
 
+    /// <summary>
+    /// 適用する置換ルールのコレクションです。
+    /// </summary>
     public ObservableCollection<ReplacementRule> ReplacementRules { get; } = new();
 
     private CancellationTokenSource? _formatCts;
     private CancellationTokenSource? _minifyCts;
 
-    // Reuse options
+    // オプションを再利用（パフォーマンス向上のため）
     private static readonly JsonSerializerOptions _formatOptions = new()
     {
         WriteIndented = true,
@@ -176,7 +207,7 @@ public partial class MainViewModel : ObservableObject
 
         try
         {
-            // Debounce
+            // デバウンス（入力完了を少し待つ）
             await Task.Delay(300, token);
 
             if (token.IsCancellationRequested) return;
@@ -188,7 +219,7 @@ public partial class MainViewModel : ObservableObject
                 return;
             }
 
-            // Run heavy parsing in background
+            // 重い解析処理をバックグラウンド実行
             var result = await Task.Run(() => 
             {
                 try
@@ -208,19 +239,17 @@ public partial class MainViewModel : ObservableObject
             if (result.Error != string.Empty)
             {
                 ErrorMessage = result.Error;
-                // Keep old formatted JSON content on error to avoid flickering? 
-                // Or maybe don't update it. 
-                // Original logic: "Do not clear FormattedJson"
+                // エラー時は古いFormattedJsonを保持する仕様とする（点滅防止）
             }
             else if (result.Formatted != null)
             {
                 FormattedJson = result.Formatted;
-                ErrorMessage = string.Empty; // Clear error on success
+                ErrorMessage = string.Empty; // 成功時はエラークリア
             }
         }
         catch (TaskCanceledException)
         {
-            // Ignore
+            // キャンセル時は何もしない
         }
     }
 
@@ -230,14 +259,12 @@ public partial class MainViewModel : ObservableObject
         _minifyCts = new CancellationTokenSource();
         var token = _minifyCts.Token;
         var json = FormattedJson;
-        // Snapshot rules to avoid thread safety issues if Collection changes during run
-        // Though UI changes happen on UI thread, Task.Run runs elsewhere.
-        // We should serialize rules or copy them.
+        // ルールのスナップショットを作成し、別スレッドでの処理中のコレクション変更による競合を回避
         var rulesSnapshot = ReplacementRules.ToList();
 
         try
         {
-            // Debounce slightly shorter for chained updates
+            // 連鎖更新のため、わずかに短いデバウンス時間を設定
             await Task.Delay(200, token);
 
             if (token.IsCancellationRequested) return;
@@ -255,15 +282,8 @@ public partial class MainViewModel : ObservableObject
                     var node = JsonNode.Parse(json);
                     if (node != null && rulesSnapshot.Count > 0)
                     {
-                        // Pass snapshot ObservableCollection? No, apply API takes collection.
-                        // We need to change ApplyReplacements to take IEnumerable or List.
-                        // But for now let's just create a new ObservableCollection or modify the helper.
-                        // Or just pass the list, but helper expects ObservableCollection.
-                        // Let's assume helper needs update or we wrap it.
-                        // Actually Helper signature is ObservableCollection<replacementRule>.
-                        // We can't pass List. Let's make a new OC.
-                        var rulesOC = new ObservableCollection<ReplacementRule>(rulesSnapshot);
-                        Helpers.JsonReplacer.ApplyReplacements(node, rulesOC);
+                        // スレッドセーフなスナップショット（List）を適用
+                        Helpers.JsonReplacer.ApplyReplacements(node, rulesSnapshot);
                     }
                     
                     var minified = node?.ToJsonString(_minifyOptions) ?? string.Empty;
@@ -288,7 +308,7 @@ public partial class MainViewModel : ObservableObject
         }
         catch (TaskCanceledException)
         {
-            // Ignore
+            // キャンセル時は何もしない
         }
     }
 }

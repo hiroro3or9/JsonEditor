@@ -15,7 +15,8 @@ namespace JsonEditor.Helpers;
 
 public class TextEditorBehavior
 {
-    // Store CancellationTokenSources for each editor instance
+    // 各エディタインスタンス用のCancellationTokenSourceを格納
+    // ConditionalWeakTableを使用してメモリリークを防ぐ（エディタがGCされたら自動解放）
     private static readonly ConditionalWeakTable<TextEditor, CancellationTokenSource> _tokenParseCts = new();
     private static readonly ConditionalWeakTable<TextEditor, CancellationTokenSource> _pathUpdateCts = new();
     private static readonly ConditionalWeakTable<TextEditor, CancellationTokenSource> _foldingUpdateCts = new();
@@ -68,8 +69,8 @@ public class TextEditorBehavior
         if (sender is TextEditor editor)
         {
             SetTextBinding(editor, editor.Text);
-            // Also update path when text changes as structure might change
-            // Debounce path update as well
+            // パス更新もテキスト変更時にトリガーする（構造が変わる可能性があるため）
+            // 両方ともデバウンス処理を行う
             TriggerPathUpdate(editor);
             TriggerTokenUpdate(editor);
             TriggerFoldingUpdate(editor);
@@ -111,10 +112,10 @@ public class TextEditorBehavior
     {
         if (d is TextEditor editor)
         {
-            // Event handler registration
-            // We only want to register the handler once when the behavior is attached.
-            // Since this callback also fires when the path changes (due to TwoWay binding or SetValue),
-            // we must check if the handler is already registered.
+            // イベントハンドラの登録
+            // Behaviorがアタッチされたときに一度だけ登録したい。
+            // TwoWayバインディングやSetValueでパスが変更されたときにもこのコールバックが呼ばれるため、
+            // 既に登録済みかチェックが必要。
             
             var existingHandler = (EventHandler)editor.GetValue(CaretHandlerProperty);
             if (existingHandler == null)
@@ -149,8 +150,8 @@ public class TextEditorBehavior
             var offset = editor.CaretOffset;
             var text = editor.Text;
 
-            // Run heavy path calc in background? 
-            // GetPathAtOffset uses Encoding.UTF8.GetBytes which might be heavy for large strings.
+            // 重いパス計算処理はバックグラウンドで実行
+            // GetPathAtOffset は Encoding.UTF8.GetBytes を使用するため、巨大な文字列ではコストがかかる可能性がある。
             var path = await Task.Run(() => JsonPathHelper.GetPathAtOffset(text, offset), token);
             
             if (token.IsCancellationRequested) return;
@@ -171,8 +172,8 @@ public class TextEditorBehavior
 
     #region ReplacementRules
 
-    // Key to store the transformer in the editor's Tag or a private attached property could work,
-    // but simply finding it in TextArea.TextView.LineTransformers is cleaner.
+    // エディタのTagやプライベート添付プロパティにTransformerを格納することもできるが、
+    // TextArea.TextView.LineTransformers から直接探す方がシンプル。
     
     public static readonly DependencyProperty ReplacementRulesProperty =
         DependencyProperty.RegisterAttached(
@@ -242,10 +243,9 @@ public class TextEditorBehavior
             }
         }
         
-        // Rules changed, we should re-highlight. 
-        // Logic in Transformer is: if rules changed, we need to redraw.
-        // The tokens are based on TEXT, so they are still valid.
-        // We just need to trigger Redraw.
+        // ルールが変更されたため、再ハイライトが必要。
+        // トークンはテキストに基づいているため有効なまま。
+        // 再描画（Redraw）をトリガーするだけでよい。
         editor.TextArea.TextView.Redraw();
     }
 
@@ -253,7 +253,7 @@ public class TextEditorBehavior
     {
         if (e.PropertyName == nameof(ReplacementRule.Query))
         {
-             // Query changed, re-check matches. Tokens still valid.
+             // クエリが変更された場合、マッチングを再確認する。トークンは有効。
             editor.TextArea.TextView.Redraw();
         }
     }
