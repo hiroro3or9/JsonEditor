@@ -150,6 +150,12 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    [RelayCommand]
+    private void DismissError()
+    {
+        ErrorMessage = string.Empty;
+    }
+
     partial void OnInputJsonChanged(string value)
     {
         ErrorMessage = string.Empty;

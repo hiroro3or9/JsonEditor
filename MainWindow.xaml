@@ -8,6 +8,7 @@
         xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit"
         mc:Ignorable="d"
         Title="Json Editor" Height="650" Width="1100"
+        Icon="/Assets/app_icon.ico"
         Style="{StaticResource ModernWindowStyle}"
         Topmost="{Binding IsTopmost}"
         Padding="15">
@@ -78,6 +79,7 @@
                 <avalonEdit:TextEditor
                     helpers:TextEditorBehavior.TextBinding="{Binding InputJson, UpdateSourceTrigger=PropertyChanged}"
                     helpers:TextEditorBehavior.ReplacementRules="{Binding ReplacementRules}"
+                    helpers:TextEditorBehavior.EnableFolding="True"
                     ShowLineNumbers="True"
                     SyntaxHighlighting="Json"
                     FontFamily="{StaticResource CodeFont}"
@@ -101,6 +103,7 @@
                 <avalonEdit:TextEditor
                     helpers:TextEditorBehavior.TextBinding="{Binding FormattedJson, UpdateSourceTrigger=PropertyChanged}"
                     helpers:TextEditorBehavior.ReplacementRules="{Binding ReplacementRules}"
+                    helpers:TextEditorBehavior.EnableFolding="True"
                     ShowLineNumbers="True"
                     SyntaxHighlighting="Json"
                     FontFamily="{StaticResource CodeFont}"
@@ -132,6 +135,7 @@
                 <avalonEdit:TextEditor
                     helpers:TextEditorBehavior.TextBinding="{Binding MinifiedJson, Mode=OneWay}"
                     helpers:TextEditorBehavior.ReplacementRules="{Binding ReplacementRules}"
+                    helpers:TextEditorBehavior.EnableFolding="True"
                     IsReadOnly="True"
                     ShowLineNumbers="True"
                     SyntaxHighlighting="Json"
@@ -250,14 +254,30 @@
                 Margin="0,15,0,0" 
                 Padding="12"
                 Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}">
-            <StackPanel Orientation="Horizontal">
-                <Path Data="M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M13,17H11V15H13V17M13,13H11V7H13V13Z" 
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                
+                <Path Grid.Column="0" Data="{StaticResource Icon.Error}" 
                       Fill="{StaticResource ErrorBrush}" 
                       Width="16" Height="16" 
                       Stretch="Uniform" 
                       Margin="0,0,10,0" VerticalAlignment="Top"/>
-                <TextBlock Text="{Binding ErrorMessage}" Foreground="{StaticResource ErrorBrush}" FontWeight="Medium" TextWrapping="Wrap"/>
-            </StackPanel>
+                
+                <TextBlock Grid.Column="1" Text="{Binding ErrorMessage}" Foreground="{StaticResource ErrorBrush}" FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center"/>
+
+                <Button Grid.Column="2" 
+                        Command="{Binding DismissErrorCommand}"
+                        Style="{StaticResource IconButtonStyle}"
+                        ToolTip="Dismiss"
+                        VerticalAlignment="Top"
+                        Margin="10,0,0,0">
+                    <Path Data="{StaticResource Icon.Delete}" Fill="{StaticResource ErrorBrush}" Width="12" Height="12" Stretch="Uniform"/>
+                </Button>
+            </Grid>
         </Border>
 
         <!-- Status Bar (Fixed Bottom) -->
