@@ -14,6 +14,152 @@ public class JsonPathHelper
     }
 
     /// <summary>
+    /// Returns the JSON path at the specified character offset.
+    /// </summary>
+    public static string GetPathAtOffset(string json, int offset)
+    {
+        if (string.IsNullOrEmpty(json) || offset < 0) return "$";
+        if (offset > json.Length) offset = json.Length;
+
+        // Truncate json to the offset to parse up to that point
+        // Note: For valid JSON, truncating it might make it invalid (unexpected end of input).
+        // Using the state-based parser on the full string but stopping at offset is better.
+        // However, Utf8JsonReader doesn't support "stop at offset" easily while keeping valid state if we just feed partial bytes?
+        // Actually, feeding partial bytes of a valid JSON usually results in "read until end" which is fine for our state machine.
+        
+        var jsonBytes = Encoding.UTF8.GetBytes(json); // Get full bytes to ensure no encoding mapping issues
+        // We will read until we pass the offset.
+        
+        return ParsePathUntilOffset(jsonBytes, json, offset);
+    }
+
+    private static string ParsePathUntilOffset(byte[] jsonBytes, string originalJson, int targetCharOffset)
+    {
+        var reader = new Utf8JsonReader(jsonBytes, new JsonReaderOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        
+        // Stack stores: (Current Path Segment, Is Array context, Current Array Index)
+        var stack = new Stack<PathContext>();
+        stack.Push(new PathContext { Path = "$", IsArray = false, Index = 0 });
+
+        string? currentPropertyName = null;
+        string lastPath = "$";
+
+        try
+        {
+            while (reader.Read())
+            {
+                // Check if we passed the target offset.
+                // reader.TokenStartIndex is long.
+                int tokenCharStart = GetCharIndexFromByteIndex(originalJson, jsonBytes, (int)reader.TokenStartIndex);
+                
+                if (tokenCharStart > targetCharOffset)
+                {
+                    // We went past the cursor. The last known path is likely what we want.
+                    // But if we are IN a token (like a long string), we might want the path of that token.
+                    break;
+                }
+
+                lastPath = stack.Count > 0 ? stack.Peek().Path : "$";
+
+                switch (reader.TokenType)
+                {
+                    case JsonTokenType.PropertyName:
+                        currentPropertyName = reader.GetString();
+                        break;
+
+                    case JsonTokenType.StartObject:
+                        if (currentPropertyName != null)
+                        {
+                            var parent = stack.Peek();
+                            string newPath = parent.Path == "$" 
+                                ? $"$.{currentPropertyName}" 
+                                : $"{parent.Path}.{currentPropertyName}";
+
+                            stack.Push(new PathContext { Path = newPath, IsArray = false });
+                            currentPropertyName = null;
+                        }
+                        else if (stack.Count > 0 && stack.Peek().IsArray)
+                        {
+                            var parent = stack.Peek();
+                            string newPath = $"{parent.Path}[{parent.Index}]";
+                            stack.Push(new PathContext { Path = newPath, IsArray = false });
+                        }
+                        break;
+
+                    case JsonTokenType.EndObject:
+                        if (stack.Count > 1) stack.Pop();
+                        if (stack.Count > 0 && stack.Peek().IsArray) stack.Peek().Index++;
+                        break;
+
+                    case JsonTokenType.StartArray:
+                        if (currentPropertyName != null)
+                        {
+                            var parent = stack.Peek();
+                            string newPath = parent.Path == "$" 
+                                ? $"$.{currentPropertyName}" 
+                                : $"{parent.Path}.{currentPropertyName}";
+                            
+                            stack.Push(new PathContext { Path = newPath, IsArray = true, Index = 0 });
+                            currentPropertyName = null;
+                        }
+                        else if (stack.Count > 0 && stack.Peek().IsArray)
+                        {
+                             var parent = stack.Peek();
+                             string newPath = $"{parent.Path}[{parent.Index}]";
+                             stack.Push(new PathContext { Path = newPath, IsArray = true, Index = 0 });
+                        }
+                        break;
+
+                    case JsonTokenType.EndArray:
+                        if (stack.Count > 1) stack.Pop();
+                        if (stack.Count > 0 && stack.Peek().IsArray) stack.Peek().Index++;
+                        break;
+
+                    case JsonTokenType.String:
+                    case JsonTokenType.Number:
+                    case JsonTokenType.True:
+                    case JsonTokenType.False:
+                    case JsonTokenType.Null:
+                         if (currentPropertyName != null)
+                         {
+                             // We are at a value of a property. 
+                             // If the cursor is here, we are effectively at "$.propName".
+                             // We can construct the path for this value.
+                             
+                             var parent = stack.Peek();
+                             string propPath = parent.Path == "$" 
+                                ? $"$.{currentPropertyName}" 
+                                : $"{parent.Path}.{currentPropertyName}";
+                             
+                             // If cursor is on this token, we return this path.
+                             // Since we check tokenCharStart > targetCharOffset at loop start, 
+                             // if we are here, we are AT or BEFORE cursor. 
+                             // Update lastPath to this specific value's path.
+                             lastPath = propPath;
+
+                             currentPropertyName = null;
+                         }
+                         else if (stack.Count > 0 && stack.Peek().IsArray)
+                         {
+                             var parent = stack.Peek();
+                             string itemPath = $"{parent.Path}[{parent.Index}]";
+                             lastPath = itemPath;
+
+                             stack.Peek().Index++;
+                         }
+                        break;
+                }
+            }
+        }
+        catch
+        {
+            // Ignored, return last known good path
+        }
+        
+        return lastPath;
+    }
+
+    /// <summary>
     /// Parses the JSON string and returns a list of tokens with their JSON paths and character offsets.
     /// This method is robust against invalid JSON to some extent, but designed for valid or mostly-valid JSON.
     /// </summary>

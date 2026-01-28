@@ -44,6 +44,7 @@
             <RowDefinition Height="*" /> <!-- Editors -->
             <RowDefinition Height="Auto" /> <!-- Replacement Rules -->
             <RowDefinition Height="Auto" /> <!-- Error Message -->
+            <RowDefinition Height="Auto" /> <!-- Status Bar -->
         </Grid.RowDefinitions>
 
         <!-- Main Content Area -->
@@ -81,6 +82,8 @@
                     SyntaxHighlighting="Json"
                     FontFamily="{StaticResource CodeFont}"
                     FontSize="13"
+                    WordWrap="True"
+                    helpers:TextEditorBehavior.CurrentPathBinding="{Binding CurrentJsonPath, Mode=TwoWay}"
                     Background="Transparent"
                     Foreground="{StaticResource ForegroundBrush}"
                     BorderThickness="0"
@@ -102,6 +105,7 @@
                     SyntaxHighlighting="Json"
                     FontFamily="{StaticResource CodeFont}"
                     FontSize="13"
+                    helpers:TextEditorBehavior.CurrentPathBinding="{Binding CurrentJsonPath, Mode=TwoWay}"
                     Background="Transparent"
                     Foreground="{StaticResource ForegroundBrush}"
                     BorderThickness="0"
@@ -117,7 +121,7 @@
                     <Button Command="{Binding CopyMinifiedCommand}" Style="{StaticResource PrimaryButtonStyle}" ToolTip="Copy Minified JSON">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource Icon.Copy}" Fill="White" Width="14" Height="14" Stretch="Uniform"/>
-                            <TextBlock Text="Copy" Margin="6,0,0,0"/>
+                            <TextBlock Text="{Binding CopyButtonText}" Margin="6,0,0,0"/>
                         </StackPanel>
                     </Button>
                 </StackPanel>
@@ -134,15 +138,17 @@
                     FontFamily="{StaticResource CodeFont}"
                     FontSize="13" 
                     WordWrap="True"
+                    helpers:TextEditorBehavior.CurrentPathBinding="{Binding CurrentJsonPath, Mode=TwoWay}"
                     Background="Transparent"
                     Foreground="{StaticResource ForegroundBrush}"
                     BorderThickness="0"
                     Padding="10"/>
             </Border>
+
         </Grid>
 
         <!-- Replacement Rules Section -->
-        <Border Grid.Row="1" Margin="0,20,0,0" Background="{StaticResource InformationBackgroundBrush}" CornerRadius="12" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+        <Border Grid.Row="1" Margin="0,10,0,0" Background="{StaticResource InformationBackgroundBrush}" CornerRadius="12" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
             <Expander Header="Replacement Rules" Margin="5" Padding="5">
                 <StackPanel Margin="10,0,10,10">
                     <TextBlock Text="Define properties to automatically replace with new values during minification." 
@@ -251,6 +257,17 @@
                       Stretch="Uniform" 
                       Margin="0,0,10,0" VerticalAlignment="Top"/>
                 <TextBlock Text="{Binding ErrorMessage}" Foreground="{StaticResource ErrorBrush}" FontWeight="Medium" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Status Bar (Fixed Bottom) -->
+        <Border Grid.Row="3" Background="{StaticResource InformationBackgroundBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="10,4" Cursor="Hand" ToolTip="Click to copy path">
+            <Border.InputBindings>
+                <MouseBinding MouseAction="LeftClick" Command="{Binding CopyPathCommand}" />
+            </Border.InputBindings>
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Path: " FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource MutedForegroundBrush}" Margin="0,0,4,0"/>
+                <TextBlock Text="{Binding CurrentJsonPath}" Foreground="{StaticResource ForegroundBrush}" FontSize="12" TextTrimming="CharacterEllipsis" FontFamily="{StaticResource CodeFont}"/>
             </StackPanel>
         </Border>
 
