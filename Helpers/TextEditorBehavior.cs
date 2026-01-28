@@ -6,11 +6,18 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Threading;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Runtime.CompilerServices;
 
 namespace JsonEditor.Helpers;
 
 public class TextEditorBehavior
 {
+    // Store CancellationTokenSources for each editor instance
+    private static readonly ConditionalWeakTable<TextEditor, CancellationTokenSource> _tokenParseCts = new();
+    private static readonly ConditionalWeakTable<TextEditor, CancellationTokenSource> _pathUpdateCts = new();
+
     #region TextBinding
 
     public static readonly DependencyProperty TextBindingProperty =
@@ -45,10 +52,7 @@ public class TextEditorBehavior
             }
             editor.TextChanged += TextEditor_TextChanged;
             
-            // Notify transformer that text changed to invalidate cache if needed, 
-            // though Transformer logic currently checks text equality.
-            // But we should trigger a redraw to ensure highlights update if text changes drastically.
-            editor.TextArea.TextView.Redraw();
+            TriggerTokenUpdate(editor);
         }
     }
 
@@ -60,7 +64,9 @@ public class TextEditorBehavior
         {
             SetTextBinding(editor, editor.Text);
             // Also update path when text changes as structure might change
-            UpdateCurrentPath(editor);
+            // Debounce path update as well
+            TriggerPathUpdate(editor);
+            TriggerTokenUpdate(editor);
         }
     }
 
@@ -108,7 +114,7 @@ public class TextEditorBehavior
             if (existingHandler == null)
             {
                 // Define handler capturing editor
-                EventHandler newHandler = (s, args) => UpdateCurrentPath(editor);
+                EventHandler newHandler = (s, args) => TriggerPathUpdate(editor);
                 
                 editor.TextArea.Caret.PositionChanged += newHandler;
                 editor.SetValue(CaretHandlerProperty, newHandler);
@@ -116,21 +122,45 @@ public class TextEditorBehavior
         }
     }
 
-    private static void UpdateCurrentPath(TextEditor editor)
+    private static async void TriggerPathUpdate(TextEditor editor)
     {
+        if (_pathUpdateCts.TryGetValue(editor, out var existingCts))
+        {
+            existingCts.Cancel();
+        }
+        
+        var cts = new CancellationTokenSource();
+        _pathUpdateCts.Remove(editor);
+        _pathUpdateCts.Add(editor, cts);
+        
+        var token = cts.Token;
+        // Small debounce for cursor movement
         try
         {
+            await Task.Delay(100, token);
+            if (token.IsCancellationRequested) return;
+
             var offset = editor.CaretOffset;
             var text = editor.Text;
-            var path = JsonPathHelper.GetPathAtOffset(text, offset);
+
+            // Run heavy path calc in background? 
+            // GetPathAtOffset uses Encoding.UTF8.GetBytes which might be heavy for large strings.
+            var path = await Task.Run(() => JsonPathHelper.GetPathAtOffset(text, offset), token);
+            
+            if (token.IsCancellationRequested) return;
+
+            // Back on UI thread
             SetCurrentPathBinding(editor, path);
         }
+        catch (TaskCanceledException) { }
         catch
         {
-            // Ignore errors during editing
+            // Ignore errors
         }
     }
 
+    // Removed synchronous UpdateCurrentPath
+    
     #endregion
 
     #region ReplacementRules
@@ -206,14 +236,19 @@ public class TextEditorBehavior
             }
         }
         
-        InvalidateAndRedraw(editor);
+        // Rules changed, we should re-highlight. 
+        // Logic in Transformer is: if rules changed, we need to redraw.
+        // The tokens are based on TEXT, so they are still valid.
+        // We just need to trigger Redraw.
+        editor.TextArea.TextView.Redraw();
     }
 
     private static void OnRulePropertyChanged(TextEditor editor, object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ReplacementRule.Query))
         {
-            InvalidateAndRedraw(editor);
+             // Query changed, re-check matches. Tokens still valid.
+            editor.TextArea.TextView.Redraw();
         }
     }
 
@@ -221,6 +256,8 @@ public class TextEditorBehavior
     {
         var transformer = new ReplacementRuleHighlightingTransformer(rules);
         editor.TextArea.TextView.LineTransformers.Add(transformer);
+        // Initial token calculation
+        TriggerTokenUpdate(editor);
     }
 
     private static void RemoveTransformer(TextEditor editor)
@@ -235,20 +272,49 @@ public class TextEditorBehavior
         }
     }
 
-    private static void InvalidateAndRedraw(TextEditor editor)
+    private static async void TriggerTokenUpdate(TextEditor editor)
     {
-        var transformer = editor.TextArea.TextView.LineTransformers
-            .OfType<ReplacementRuleHighlightingTransformer>()
-            .FirstOrDefault();
-            
-        // Transformer checks text, but we need to tell it to re-evaluate logic because rules changed.
-        // The implementation we wrote checks rules on every line colorize, so just Redraw is enough
-        // provided we don't need to invalidate cache if TEXT didn't change.
-        // Wait, if TEXT didn't change, the transformer reuses cached tokens (good),
-        // and re-runs matching against NEW rules. So we just need Redraw.
+        // Debounce token parsing
+        if (_tokenParseCts.TryGetValue(editor, out var existingCts))
+        {
+            existingCts.Cancel();
+        }
         
-        editor.TextArea.TextView.Redraw();
+        var cts = new CancellationTokenSource();
+        _tokenParseCts.Remove(editor);
+        _tokenParseCts.Add(editor, cts);
+        
+        var token = cts.Token;
+        var text = editor.Text;
+
+        try
+        {
+            await Task.Delay(300, token);
+            if (token.IsCancellationRequested) return;
+
+            // Parse in background
+            var tokens = await Task.Run(() => JsonPathHelper.ParseJsonPaths(text), token);
+
+            if (token.IsCancellationRequested) return;
+
+            // Update transformer
+            var transformer = editor.TextArea.TextView.LineTransformers
+                .OfType<ReplacementRuleHighlightingTransformer>()
+                .FirstOrDefault();
+
+            if (transformer != null)
+            {
+                transformer.UpdateTokens(tokens);
+                editor.TextArea.TextView.Redraw();
+            }
+        }
+        catch (TaskCanceledException) { }
+        catch
+        {
+             // Ignore
+        }
     }
 
     #endregion
 }
+

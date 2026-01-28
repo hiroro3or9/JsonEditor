@@ -30,18 +30,8 @@ public class ReplacementRuleHighlightingTransformer : DocumentColorizingTransfor
     {
         if (_rules.Count == 0 || CurrentContext == null || CurrentContext.Document == null) return;
 
-        var fullText = CurrentContext.Document.Text;
-
-        // Simple caching strategy: if text hasn't changed, reuse tokens.
-        // Note: usage of 'fullText' here in ColorizeLine (called per line) is potentially heavy if we do it every time.
-        // Ideal: The owner of this transformer calls a helper to update tokens when text changes.
-        // But to keep it self-contained:
-        if (fullText != _lastText)
-        {
-            _cachedTokens = JsonPathHelper.ParseJsonPaths(fullText);
-            _lastText = fullText;
-        }
-
+        // Use cached tokens directly without parsing here
+        
         int lineStartOffset = line.Offset;
         int lineEndOffset = line.EndOffset;
 
@@ -51,10 +41,6 @@ public class ReplacementRuleHighlightingTransformer : DocumentColorizingTransfor
             if (!token.IsPropertyName) continue;
 
             // Check if this token's path matches any rule
-            // Logic:
-            // 1. Strict Path Match (e.g. $.users[0].name)
-            // 2. Simple Key Match (e.g. name) - Legacy/Convenience support
-            
             bool matches = false;
             foreach (var rule in _rules)
             {
@@ -71,9 +57,7 @@ public class ReplacementRuleHighlightingTransformer : DocumentColorizingTransfor
                 }
                 else
                 {
-                    // Simple property name match (matches the last segment)
-                    // token.Path is like $.users[0].name
-                    // We check if it ends with ".{query}" or is "$.{query}"
+                    // Simple property name match
                     if (token.Path.EndsWith($".{rule.Query}") || token.Path == $"$.{rule.Query}")
                     {
                         matches = true;
@@ -101,10 +85,7 @@ public class ReplacementRuleHighlightingTransformer : DocumentColorizingTransfor
                             end,
                             (VisualLineElement element) =>
                             {
-                                // This method effectively changes the text properties for the element
                                 element.TextRunProperties.SetBackgroundBrush(HighlightBrush);
-                                // Optionally also change foreground?
-                                // element.TextRunProperties.SetForegroundBrush(Brushes.Black);
                             });
                     }
                 }
@@ -112,8 +93,8 @@ public class ReplacementRuleHighlightingTransformer : DocumentColorizingTransfor
         }
     }
 
-    public void InvalidateCache()
+    public void UpdateTokens(List<JsonPathHelper.JsonTokenInfo> tokens)
     {
-        _lastText = string.Empty; // Force re-parse next time
+        _cachedTokens = tokens;
     }
 }

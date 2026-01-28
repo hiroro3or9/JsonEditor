@@ -1,14 +1,15 @@
 using System.Text.Json.Nodes;
 using JsonEditor.Models;
 using System.Collections.ObjectModel;
+using System.Linq;
 
 namespace JsonEditor.Helpers;
 
 public static class JsonReplacer
 {
-    public static void ApplyReplacements(JsonNode? node, ObservableCollection<ReplacementRule> rules, string currentPath = "$")
+    public static void ApplyReplacements(JsonNode? node, IEnumerable<ReplacementRule> rules, string currentPath = "$")
     {
-        if (node == null || rules.Count == 0) return;
+        if (node == null || !rules.Any()) return;
 
         if (node is JsonObject obj)
         {
@@ -22,7 +23,7 @@ public static class JsonReplacer
                 // Check if this key matches any rule
                 var rule = rules.FirstOrDefault(r => 
                 {
-                    if (r.Query.StartsWith("$"))
+                    if (r.Query.StartsWith('$'))
                     {
                         return r.Query == fullPath;
                     }
