@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using System.Text.Encodings.Web;
 using System.Text.Unicode;
 using System.Threading.Tasks;
+using JsonEditor.Services;
 
 namespace JsonEditor.ViewModels;
 
@@ -48,16 +49,57 @@ public partial class MainViewModel : ObservableObject
     private string errorMessage = string.Empty;
 
     /// <summary>
-    /// コピーボタンのテキストです。コピー完了時に一時的に変化します。
-    /// </summary>
-    [ObservableProperty]
-    private string copyButtonText = "Copy";
-
-    /// <summary>
     /// 現在のカーソル位置に対応するJSONパスです。
     /// </summary>
     [ObservableProperty]
     private string currentJsonPath = "$";
+
+    /// <summary>
+    /// フォーカス中エディタのカーソル位置（行/列）です。
+    /// </summary>
+    [ObservableProperty]
+    private string caretStatus = "Ln 1, Col 1";
+
+    /// <summary>
+    /// 入力JSONの統計情報（文字数・行数）です。
+    /// </summary>
+    [ObservableProperty]
+    private string documentStats = string.Empty;
+
+    /// <summary>
+    /// MinifiedのUTF-8バイトサイズです。
+    /// </summary>
+    [ObservableProperty]
+    private string minifiedSize = string.Empty;
+
+    /// <summary>
+    /// パース状態("Empty" / "Valid" / "Invalid")です。
+    /// </summary>
+    [ObservableProperty]
+    private string parseStatus = "Empty";
+
+    /// <summary>
+    /// トースト通知のメッセージです。
+    /// </summary>
+    [ObservableProperty]
+    private string toastMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool isToastVisible;
+
+    [ObservableProperty]
+    private bool isSaveOverlayVisible;
+
+    [ObservableProperty]
+    private bool isOverwriteConfirmationVisible;
+
+    [ObservableProperty]
+    private string newSaveName = string.Empty;
+
+    [ObservableProperty]
+    private string existingJsonContent = string.Empty;
+    
+    public ObservableCollection<SavedJson> SavedItems { get; } = new();
 
     /// <summary>
     /// エラーが発生しているかどうかを示します。
@@ -71,6 +113,8 @@ public partial class MainViewModel : ObservableObject
 
     private CancellationTokenSource? _formatCts;
     private CancellationTokenSource? _minifyCts;
+    private CancellationTokenSource? _toastCts;
+    private readonly JsonStorageService _storageService;
 
     // オプションを再利用（パフォーマンス向上のため）
     private static readonly JsonSerializerOptions _formatOptions = new()
@@ -87,8 +131,20 @@ public partial class MainViewModel : ObservableObject
 
     public MainViewModel()
     {
+        _storageService = new JsonStorageService();
         ReplacementRules.CollectionChanged += ReplacementRules_CollectionChanged;
         AddRule();
+        LoadSavedItems();
+    }
+
+    private async void LoadSavedItems()
+    {
+        var items = await _storageService.LoadAsync();
+        SavedItems.Clear();
+        foreach (var item in items)
+        {
+            SavedItems.Add(item);
+        }
     }
 
     private void ReplacementRules_CollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
@@ -151,33 +207,134 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task CopyMinified()
+    private void ClearInput()
+    {
+        InputJson = string.Empty;
+        FormattedJson = string.Empty;
+        MinifiedJson = string.Empty;
+        ErrorMessage = string.Empty;
+    }
+
+    [RelayCommand]
+    private void CopyMinified()
     {
         if (!string.IsNullOrEmpty(MinifiedJson))
         {
             System.Windows.Clipboard.SetText(MinifiedJson);
-            
-            CopyButtonText = "Copied!";
-            await Task.Delay(500);
-            CopyButtonText = "Copy";
+            ShowToast("Minified JSON copied to clipboard");
+        }
+    }
+
+    /// <summary>
+    /// トースト通知を表示し、一定時間後に自動で閉じます。
+    /// </summary>
+    private async void ShowToast(string message)
+    {
+        _toastCts?.Cancel();
+        _toastCts = new CancellationTokenSource();
+        var token = _toastCts.Token;
+
+        ToastMessage = message;
+        IsToastVisible = true;
+
+        try
+        {
+            await Task.Delay(1800, token);
+            IsToastVisible = false;
+        }
+        catch (TaskCanceledException)
+        {
+            // 次のトーストに置き換えられた
         }
     }
 
     [RelayCommand]
-    private async Task CopyPath()
+    private void ShowSaveOverlay()
     {
-        if (CurrentJsonPath != "$" && !CurrentJsonPath.StartsWith("Copied!"))
+        NewSaveName = $"Record_{DateTime.Now:yyyyMMdd_HHmmss}";
+        IsSaveOverlayVisible = true;
+    }
+
+    [RelayCommand]
+    private void CancelSave()
+    {
+        IsSaveOverlayVisible = false;
+    }
+
+    [RelayCommand]
+    private async Task ConfirmSave()
+    {
+        if (string.IsNullOrWhiteSpace(NewSaveName)) return;
+
+        // Check for existing item
+        var existing = SavedItems.FirstOrDefault(x => x.Name.Equals(NewSaveName, StringComparison.OrdinalIgnoreCase));
+        
+        if (existing != null)
         {
-            var path = CurrentJsonPath;
-            System.Windows.Clipboard.SetText(path);
+            ExistingJsonContent = existing.Content;
+            IsOverwriteConfirmationVisible = true;
+            return;
+        }
 
-            CurrentJsonPath = "Copied to clipboard!";
-            await Task.Delay(500);
+        // New Item Save
+        await PerformSave(new SavedJson { Name = NewSaveName, CreatedAt = DateTime.Now });
+    }
 
-            if (CurrentJsonPath == "Copied to clipboard!")
-            {
-                CurrentJsonPath = path;
-            }
+    [RelayCommand]
+    private async Task ExecuteOverwrite()
+    {
+        var existing = SavedItems.FirstOrDefault(x => x.Name.Equals(NewSaveName, StringComparison.OrdinalIgnoreCase));
+        var item = existing ?? new SavedJson { Name = NewSaveName, CreatedAt = DateTime.Now };
+        
+        await PerformSave(item);
+    }
+
+    [RelayCommand]
+    private void CancelOverwrite()
+    {
+        IsOverwriteConfirmationVisible = false;
+    }
+
+    private async Task PerformSave(SavedJson item)
+    {
+        item.Content = InputJson;
+        await _storageService.SaveAsync(item);
+        
+        // Reload to ensure we have correct file path/ID and list state
+        LoadSavedItems();
+        
+        IsSaveOverlayVisible = false;
+        IsOverwriteConfirmationVisible = false;
+
+        ShowToast($"Saved \"{item.Name}\"");
+    }
+
+    [RelayCommand]
+    private void LoadJson(SavedJson item)
+    {
+        if (item != null)
+        {
+            InputJson = item.Content;
+        }
+    }
+
+    [RelayCommand]
+    private async Task DeleteSavedJson(SavedJson item)
+    {
+        if (SavedItems.Contains(item))
+        {
+            await _storageService.DeleteAsync(item);
+            SavedItems.Remove(item);
+        }
+    }
+
+    [RelayCommand]
+    private void CopyPath()
+    {
+        if (CurrentJsonPath != "$")
+        {
+            System.Windows.Clipboard.SetText(CurrentJsonPath);
+            ShowToast("Path copied to clipboard");
         }
     }
 
@@ -216,35 +373,49 @@ public partial class MainViewModel : ObservableObject
             {
                 FormattedJson = string.Empty;
                 ErrorMessage = string.Empty;
+                ParseStatus = "Empty";
+                DocumentStats = string.Empty;
                 return;
             }
 
             // 重い解析処理をバックグラウンド実行
-            var result = await Task.Run(() => 
+            var result = await Task.Run(() =>
             {
+                // 統計情報もバックグラウンドで計算（UIスレッドでのO(n)走査を避ける）
+                int lineCount = 1;
+                foreach (var c in json)
+                {
+                    if (c == '\n') lineCount++;
+                }
+                var stats = $"{json.Length:N0} chars, {lineCount:N0} lines";
+
                 try
                 {
                     using var doc = JsonDocument.Parse(json);
                     var formatted = JsonSerializer.Serialize(doc.RootElement, _formatOptions);
-                    return (Formatted: formatted, Error: string.Empty);
+                    return (Formatted: formatted, Error: string.Empty, Stats: stats);
                 }
                 catch (JsonException ex)
                 {
-                    return (Formatted: (string?)null, Error: $"Error: {ex.Message}");
+                    return (Formatted: (string?)null, Error: $"Error: {ex.Message}", Stats: stats);
                 }
             }, token);
 
             if (token.IsCancellationRequested) return;
 
+            DocumentStats = result.Stats;
+
             if (result.Error != string.Empty)
             {
                 ErrorMessage = result.Error;
+                ParseStatus = "Invalid";
                 // エラー時は古いFormattedJsonを保持する仕様とする（点滅防止）
             }
             else if (result.Formatted != null)
             {
                 FormattedJson = result.Formatted;
                 ErrorMessage = string.Empty; // 成功時はエラークリア
+                ParseStatus = "Valid";
             }
         }
         catch (TaskCanceledException)
@@ -272,6 +443,7 @@ public partial class MainViewModel : ObservableObject
             if (string.IsNullOrWhiteSpace(json))
             {
                 MinifiedJson = string.Empty;
+                MinifiedSize = string.Empty;
                 return;
             }
 
@@ -285,13 +457,14 @@ public partial class MainViewModel : ObservableObject
                         // スレッドセーフなスナップショット（List）を適用
                         Helpers.JsonReplacer.ApplyReplacements(node, rulesSnapshot);
                     }
-                    
+
                     var minified = node?.ToJsonString(_minifyOptions) ?? string.Empty;
-                    return (Minified: minified, Error: string.Empty);
+                    var bytes = System.Text.Encoding.UTF8.GetByteCount(minified);
+                    return (Minified: minified, Error: string.Empty, Size: FormatByteSize(bytes));
                 }
                 catch (JsonException ex)
                 {
-                    return (Minified: (string?)null, Error: $"Error: {ex.Message}");
+                    return (Minified: (string?)null, Error: $"Error: {ex.Message}", Size: string.Empty);
                 }
             }, token);
 
@@ -304,12 +477,20 @@ public partial class MainViewModel : ObservableObject
             else if (result.Minified != null)
             {
                 MinifiedJson = result.Minified;
+                MinifiedSize = result.Size;
             }
         }
         catch (TaskCanceledException)
         {
             // キャンセル時は何もしない
         }
+    }
+
+    private static string FormatByteSize(int bytes)
+    {
+        if (bytes < 1024) return $"{bytes:N0} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:N1} KB";
+        return $"{bytes / (1024.0 * 1024.0):N2} MB";
     }
 }
 

@@ -39,6 +39,7 @@
     </LinearGradientBrush>
 
     <SolidColorBrush x:Key="AccentSolidBrush" Color="#D500F9"/>
+    <SolidColorBrush x:Key="PrimaryBrush" Color="#D500F9"/>
 
     <!-- Borders & Dividers -->
     <SolidColorBrush x:Key="BorderBrush" Color="#E5E5E5"/>
@@ -67,6 +68,11 @@
     <Geometry x:Key="Icon.Minimize">M20,14H4V10H20</Geometry>
     <Geometry x:Key="Icon.Logo">M12,2C6.47,2 2,6.47 2,12C2,17.53 6.47,22 12,22C17.53,22 22,17.53 22,12C22,6.47 17.53,2 12,2M12,4A8,8 0 0,1 20,12C20,16.41 16.41,20 12,20C7.59,20 4,16.41 4,12A8,8 0 0,1 12,4M8.5,8L10.5,14L12.5,8H14.5L11.5,17H10.5L7.5,8H8.5M16.5,8H15.5L13.5,14L15.5,14L16,12.5H17L17.5,14H19.5L17.5,8H16.5M16.5,9.5L16.8,11H16.2L16.5,9.5Z</Geometry>
     <Geometry x:Key="Icon.Error">M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M13,17H11V15H13V17M13,13H11V7H13V13Z</Geometry>
+
+    <!-- ========================================================================= -->
+    <!-- EFFECTS -->
+    <!-- ========================================================================= -->
+    <DropShadowEffect x:Key="DropShadowEffect" BlurRadius="15" ShadowDepth="4" Direction="270" Opacity="0.5" Color="#E0E0E0"/>
 
     <!-- ========================================================================= -->
     <!-- BASE STYLES -->
@@ -305,32 +311,29 @@
         </Setter>
     </Style>
 
-    <!-- Custom Window Style -->
+    <!-- Custom Window Style
+         NOTE: 以前は AllowsTransparency=True + 影用の透明マージン10px を使っていたが、
+         「見えている縁」と「実際のウィンドウ端（リサイズ判定域）」が10pxずれて掴みづらく、
+         さらにレイヤードウィンドウ化による描画コストも高かった。
+         現在はウィンドウ端＝見た目の縁とし、角丸と影はOS(DWM)に任せる（MainWindow.xaml.cs参照）。 -->
     <Style TargetType="Window" x:Key="ModernWindowStyle">
         <Setter Property="WindowChrome.WindowChrome">
             <Setter.Value>
-                <WindowChrome CaptionHeight="40" ResizeBorderThickness="5" GlassFrameThickness="0" CornerRadius="0"/>
+                <WindowChrome CaptionHeight="40" ResizeBorderThickness="8" GlassFrameThickness="0" CornerRadius="0"/>
             </Setter.Value>
         </Setter>
         <Setter Property="WindowStyle" Value="None"/>
-        <Setter Property="AllowsTransparency" Value="True"/>
-        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Background" Value="{StaticResource WindowBackgroundBrush}"/>
         <Setter Property="FontSize" Value="14"/>
         <Setter Property="UseLayoutRounding" Value="True"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Window">
                     <Grid>
-                        <!-- Drop Shadow Container -->
-                        <Border x:Name="WindowBorder" 
-                                Background="{StaticResource WindowBackgroundBrush}" 
-                                BorderBrush="{StaticResource BorderBrush}" 
-                                BorderThickness="1" 
-                                CornerRadius="12" 
-                                Margin="10">
-                            <Border.Effect>
-                                <DropShadowEffect Color="#20000000" BlurRadius="20" ShadowDepth="5" Opacity="0.4"/>
-                            </Border.Effect>
+                        <Border x:Name="WindowBorder"
+                                Background="{StaticResource WindowBackgroundBrush}"
+                                BorderBrush="{StaticResource BorderBrush}"
+                                BorderThickness="1">
 
                             <Grid>
                                 <Grid.RowDefinitions>
@@ -404,8 +407,8 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <!-- Main Content Area -->
-                                <Border Grid.Row="1" Background="Transparent" ClipToBounds="True" CornerRadius="0,0,12,12">
+                                <!-- Main Content Area (角丸クリップはDWM側で行われるため不要) -->
+                                <Border Grid.Row="1" Background="Transparent" ClipToBounds="True">
                                      <ContentPresenter Margin="{TemplateBinding Padding}"/>
                                 </Border>
                             </Grid>
@@ -415,10 +418,7 @@
                     <ControlTemplate.Triggers>
                         <!-- Maximized State Adjustments -->
                         <Trigger Property="WindowState" Value="Maximized">
-                            <Setter TargetName="WindowBorder" Property="Margin" Value="0"/>
-                            <Setter TargetName="WindowBorder" Property="CornerRadius" Value="0"/>
                             <Setter TargetName="WindowBorder" Property="BorderThickness" Value="0"/>
-                            <Setter TargetName="WindowBorder" Property="Effect" Value="{x:Null}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
