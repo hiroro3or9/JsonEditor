@@ -62,8 +62,37 @@ public partial class MainWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        ((System.Windows.Interop.HwndSource)PresentationSource.FromVisual(this)).AddHook(HookProc);
+        var hwndSource = (System.Windows.Interop.HwndSource)PresentationSource.FromVisual(this);
+        hwndSource.AddHook(HookProc);
+
+        ApplyDwmWindowDecorations(hwndSource.Handle);
     }
+
+    /// <summary>
+    /// 角丸とドロップシャドウをOS(DWM)に任せます。
+    /// 以前のAllowsTransparency+透明マージン方式は、見た目の縁と実際のウィンドウ端が
+    /// ずれてリサイズしづらい問題があったため、ウィンドウ端＝見た目の縁とし装飾はDWMで行う。
+    /// Windows 10など未対応OSでは呼び出しが失敗するだけで害はない（角が直角になるのみ）。
+    /// </summary>
+    private static void ApplyDwmWindowDecorations(IntPtr hwnd)
+    {
+        try
+        {
+            // Windows 11: 角丸 (DWMWCP_ROUND)。角丸適用時はDWMが影も描画する。
+            int cornerPreference = DWMWCP_ROUND;
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPreference, sizeof(int));
+        }
+        catch
+        {
+            // dwmapi が利用できない環境では無視
+        }
+    }
+
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWCP_ROUND = 2;
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
     private IntPtr HookProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {

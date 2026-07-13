@@ -13,16 +13,31 @@
         Topmost="{Binding IsTopmost}"
         Padding="15">
 
+    <Window.InputBindings>
+        <KeyBinding Modifiers="Ctrl+Shift" Key="C" Command="{Binding CopyMinifiedCommand}"/>
+        <KeyBinding Modifiers="Ctrl+Shift" Key="V" Command="{Binding PasteToInputCommand}"/>
+        <KeyBinding Modifiers="Ctrl" Key="S" Command="{Binding ShowSaveOverlayCommand}"/>
+    </Window.InputBindings>
+
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
-        
-        <!-- Editor Card Style -->
+
+        <!-- Editor Card Style
+             NOTE: 影(Effect)はこのBorderに直接設定しない。
+             Effect付き要素の内容(エディタ)が変わるたびに中間サーフェスへの再レンダリングが発生し、
+             タイピング/スクロールが重くなるため、影は静的な兄弟Border(CardShadowStyle)に分離している。 -->
         <Style x:Key="EditorCardStyle" TargetType="Border">
             <Setter Property="Background" Value="White"/>
             <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="12"/>
             <Setter Property="Padding" Value="0"/>
+        </Style>
+
+        <!-- 静的な影専用Border（内容を持たないため描画キャッシュが効く） -->
+        <Style x:Key="CardShadowStyle" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="CornerRadius" Value="12"/>
             <Setter Property="Effect">
                 <Setter.Value>
                     <DropShadowEffect Color="#E0E0E0" BlurRadius="15" ShadowDepth="4" Direction="270" Opacity="0.5"/>
@@ -49,7 +64,6 @@
         </Grid.RowDefinitions>
 
         <!-- Main Content Area -->
-        <!-- Main Content Area -->
         <Grid Grid.Row="0">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/> <!-- Headers -->
@@ -66,31 +80,89 @@
             <!-- Input Column Header -->
             <DockPanel Grid.Row="0" Grid.Column="0" LastChildFill="False" Margin="0,0,0,8">
                 <TextBlock Text="Input JSON" Style="{StaticResource SectionHeaderStyle}" VerticalAlignment="Center"/>
-                <Button Command="{Binding PasteToInputCommand}" Style="{StaticResource SecondaryButtonStyle}" DockPanel.Dock="Right" ToolTip="Paste from Clipboard">
-                    <StackPanel Orientation="Horizontal">
-                        <Path Data="{StaticResource Icon.Paste}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="14" Height="14" Stretch="Uniform"/>
-                        <TextBlock Text="Paste" Margin="6,0,0,0"/>
-                    </StackPanel>
-                </Button>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Menu Background="Transparent" Margin="0,0,5,0" VerticalAlignment="Center">
+                        <MenuItem Header="Load Record"
+                                  ItemsSource="{Binding SavedItems}"
+                                  Foreground="{StaticResource PrimaryBrush}"
+                                  FontWeight="SemiBold"
+                                  FontSize="12"
+                                  Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}">
+                            <MenuItem.Style>
+                                <Style TargetType="MenuItem">
+                                    <Style.Triggers>
+                                        <!-- 保存が無いときは開けても空になるだけなので無効化 -->
+                                        <DataTrigger Binding="{Binding SavedItems.Count}" Value="0">
+                                            <Setter Property="IsEnabled" Value="False"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </MenuItem.Style>
+                            <MenuItem.ItemContainerStyle>
+                                <Style TargetType="MenuItem">
+                                    <Setter Property="Header" Value="{Binding Name}" />
+                                    <!-- Bind Command to the Parent MenuItem's Tag (MainViewModel)
+                                         NOTE: サブメニュー項目コンテナから見た親MenuItem(Load Record)はLevel=1。
+                                         Level=2では祖先が見つからずCommandがnullになりクリックが無反応だった。
+                                         (Icon内のButtonは自身を包むコンテナがLevel=1になるためLevel=2が正しい) -->
+                                    <Setter Property="Command" Value="{Binding Tag.LoadJsonCommand, RelativeSource={RelativeSource AncestorType=MenuItem, AncestorLevel=1}}" />
+                                    <Setter Property="CommandParameter" Value="{Binding}" />
+                                    <Setter Property="Icon">
+                                        <Setter.Value>
+                                            <Button Style="{StaticResource IconButtonStyle}" 
+                                                    Command="{Binding Tag.DeleteSavedJsonCommand, RelativeSource={RelativeSource AncestorType=MenuItem, AncestorLevel=2}}"
+                                                    CommandParameter="{Binding}"
+                                                    ToolTip="Delete">
+                                                <TextBlock Text="❌" FontSize="10"/>
+                                            </Button>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </MenuItem.ItemContainerStyle>
+                        </MenuItem>
+                    </Menu>
+
+                    <Button Command="{Binding DataContext.ShowSaveOverlayCommand, RelativeSource={RelativeSource AncestorType=Window}}" Style="{StaticResource SecondaryButtonStyle}" ToolTip="Save current JSON as Base">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="💾" Margin="0,0,4,0"/>
+                            <TextBlock Text="Save" />
+                        </StackPanel>
+                    </Button>
+                    
+                    <Button Command="{Binding PasteToInputCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="5,0,0,0" ToolTip="Paste from Clipboard (Ctrl+Shift+V)">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource Icon.Paste}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="14" Height="14" Stretch="Uniform"/>
+                            <TextBlock Text="Paste" Margin="6,0,0,0"/>
+                        </StackPanel>
+                    </Button>
+
+                    <Button Command="{Binding ClearInputCommand}" Style="{StaticResource IconButtonStyle}" Margin="5,0,0,0" ToolTip="Clear Input">
+                        <Path Data="{StaticResource Icon.Delete}" Fill="{StaticResource MutedForegroundBrush}" Width="14" Height="14" Stretch="Uniform"/>
+                    </Button>
+                </StackPanel>
             </DockPanel>
 
             <!-- Input Editor Card -->
-            <Border Grid.Row="1" Grid.Column="0" Style="{StaticResource EditorCardStyle}">
-                <avalonEdit:TextEditor
-                    helpers:TextEditorBehavior.TextBinding="{Binding InputJson, UpdateSourceTrigger=PropertyChanged}"
-                    helpers:TextEditorBehavior.ReplacementRules="{Binding ReplacementRules}"
-                    helpers:TextEditorBehavior.EnableFolding="True"
-                    ShowLineNumbers="True"
-                    SyntaxHighlighting="Json"
-                    FontFamily="{StaticResource CodeFont}"
-                    FontSize="13"
-                    WordWrap="True"
-                    helpers:TextEditorBehavior.CurrentPathBinding="{Binding CurrentJsonPath, Mode=TwoWay}"
-                    Background="Transparent"
-                    Foreground="{StaticResource ForegroundBrush}"
-                    BorderThickness="0"
-                    Padding="10"/>
-            </Border>
+            <Grid Grid.Row="1" Grid.Column="0">
+                <Border Style="{StaticResource CardShadowStyle}"/>
+                <Border Style="{StaticResource EditorCardStyle}">
+                    <avalonEdit:TextEditor
+                        helpers:TextEditorBehavior.TextBinding="{Binding InputJson, UpdateSourceTrigger=PropertyChanged}"
+                        helpers:TextEditorBehavior.ReplacementRules="{Binding ReplacementRules}"
+                        helpers:TextEditorBehavior.EnableFolding="True"
+                        ShowLineNumbers="True"
+                        SyntaxHighlighting="Json"
+                        FontFamily="{StaticResource CodeFont}"
+                        FontSize="13"
+                        WordWrap="True"
+                        helpers:TextEditorBehavior.CurrentPathBinding="{Binding CurrentJsonPath, Mode=TwoWay}"
+                        helpers:TextEditorBehavior.CaretStatusBinding="{Binding CaretStatus, Mode=TwoWay}"
+                        Background="Transparent"
+                        Foreground="{StaticResource ForegroundBrush}"
+                        BorderThickness="0"
+                        Padding="10"/>
+                </Border>
+            </Grid>
 
             <!-- Formatted Column Header -->
             <DockPanel Grid.Row="0" Grid.Column="2" LastChildFill="False" Margin="0,0,0,8">
@@ -99,21 +171,25 @@
             </DockPanel>
 
             <!-- Formatted Editor Card -->
-            <Border Grid.Row="1" Grid.Column="2" Style="{StaticResource EditorCardStyle}">
-                <avalonEdit:TextEditor
-                    helpers:TextEditorBehavior.TextBinding="{Binding FormattedJson, UpdateSourceTrigger=PropertyChanged}"
-                    helpers:TextEditorBehavior.ReplacementRules="{Binding ReplacementRules}"
-                    helpers:TextEditorBehavior.EnableFolding="True"
-                    ShowLineNumbers="True"
-                    SyntaxHighlighting="Json"
-                    FontFamily="{StaticResource CodeFont}"
-                    FontSize="13"
-                    helpers:TextEditorBehavior.CurrentPathBinding="{Binding CurrentJsonPath, Mode=TwoWay}"
-                    Background="Transparent"
-                    Foreground="{StaticResource ForegroundBrush}"
-                    BorderThickness="0"
-                    Padding="10"/>
-            </Border>
+            <Grid Grid.Row="1" Grid.Column="2">
+                <Border Style="{StaticResource CardShadowStyle}"/>
+                <Border Style="{StaticResource EditorCardStyle}">
+                    <avalonEdit:TextEditor
+                        helpers:TextEditorBehavior.TextBinding="{Binding FormattedJson, UpdateSourceTrigger=PropertyChanged}"
+                        helpers:TextEditorBehavior.ReplacementRules="{Binding ReplacementRules}"
+                        helpers:TextEditorBehavior.EnableFolding="True"
+                        ShowLineNumbers="True"
+                        SyntaxHighlighting="Json"
+                        FontFamily="{StaticResource CodeFont}"
+                        FontSize="13"
+                        helpers:TextEditorBehavior.CurrentPathBinding="{Binding CurrentJsonPath, Mode=TwoWay}"
+                        helpers:TextEditorBehavior.CaretStatusBinding="{Binding CaretStatus, Mode=TwoWay}"
+                        Background="Transparent"
+                        Foreground="{StaticResource ForegroundBrush}"
+                        BorderThickness="0"
+                        Padding="10"/>
+                </Border>
+            </Grid>
 
             <!-- Minified Column Header -->
             <DockPanel Grid.Row="0" Grid.Column="4" LastChildFill="False" Margin="0,0,0,8">
@@ -121,33 +197,37 @@
                 
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                     <CheckBox Content="📌 Topmost" IsChecked="{Binding IsTopmost}" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="Keep window on top"/>
-                    <Button Command="{Binding CopyMinifiedCommand}" Style="{StaticResource PrimaryButtonStyle}" ToolTip="Copy Minified JSON">
+                    <Button Command="{Binding CopyMinifiedCommand}" Style="{StaticResource PrimaryButtonStyle}" ToolTip="Copy Minified JSON (Ctrl+Shift+C)">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource Icon.Copy}" Fill="White" Width="14" Height="14" Stretch="Uniform"/>
-                            <TextBlock Text="{Binding CopyButtonText}" Margin="6,0,0,0"/>
+                            <TextBlock Text="Copy" Margin="6,0,0,0"/>
                         </StackPanel>
                     </Button>
                 </StackPanel>
             </DockPanel>
 
             <!-- Minified Editor Card -->
-            <Border Grid.Row="1" Grid.Column="4" Style="{StaticResource EditorCardStyle}">
-                <avalonEdit:TextEditor
-                    helpers:TextEditorBehavior.TextBinding="{Binding MinifiedJson, Mode=OneWay}"
-                    helpers:TextEditorBehavior.ReplacementRules="{Binding ReplacementRules}"
-                    helpers:TextEditorBehavior.EnableFolding="True"
-                    IsReadOnly="True"
-                    ShowLineNumbers="True"
-                    SyntaxHighlighting="Json"
-                    FontFamily="{StaticResource CodeFont}"
-                    FontSize="13" 
-                    WordWrap="True"
-                    helpers:TextEditorBehavior.CurrentPathBinding="{Binding CurrentJsonPath, Mode=TwoWay}"
-                    Background="Transparent"
-                    Foreground="{StaticResource ForegroundBrush}"
-                    BorderThickness="0"
-                    Padding="10"/>
-            </Border>
+            <Grid Grid.Row="1" Grid.Column="4">
+                <Border Style="{StaticResource CardShadowStyle}"/>
+                <Border Style="{StaticResource EditorCardStyle}">
+                    <avalonEdit:TextEditor
+                        helpers:TextEditorBehavior.TextBinding="{Binding MinifiedJson, Mode=OneWay}"
+                        helpers:TextEditorBehavior.ReplacementRules="{Binding ReplacementRules}"
+                        helpers:TextEditorBehavior.EnableFolding="True"
+                        IsReadOnly="True"
+                        ShowLineNumbers="True"
+                        SyntaxHighlighting="Json"
+                        FontFamily="{StaticResource CodeFont}"
+                        FontSize="13"
+                        WordWrap="True"
+                        helpers:TextEditorBehavior.CurrentPathBinding="{Binding CurrentJsonPath, Mode=TwoWay}"
+                        helpers:TextEditorBehavior.CaretStatusBinding="{Binding CaretStatus, Mode=TwoWay}"
+                        Background="Transparent"
+                        Foreground="{StaticResource ForegroundBrush}"
+                        BorderThickness="0"
+                        Padding="10"/>
+                </Border>
+            </Grid>
 
         </Grid>
 
@@ -281,15 +361,218 @@
         </Border>
 
         <!-- Status Bar (Fixed Bottom) -->
-        <Border Grid.Row="3" Background="{StaticResource InformationBackgroundBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="10,4" Cursor="Hand" ToolTip="Click to copy path">
-            <Border.InputBindings>
-                <MouseBinding MouseAction="LeftClick" Command="{Binding CopyPathCommand}" />
-            </Border.InputBindings>
+        <Border Grid.Row="3" Background="{StaticResource InformationBackgroundBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="10,4">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Left: JSON Path (Click to copy) -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Background="Transparent" Cursor="Hand" ToolTip="Click to copy path">
+                    <StackPanel.InputBindings>
+                        <MouseBinding MouseAction="LeftClick" Command="{Binding CopyPathCommand}" />
+                    </StackPanel.InputBindings>
+                    <TextBlock Text="Path: " FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource MutedForegroundBrush}" Margin="0,0,4,0"/>
+                    <TextBlock Text="{Binding CurrentJsonPath}" Foreground="{StaticResource ForegroundBrush}" FontSize="12" TextTrimming="CharacterEllipsis" FontFamily="{StaticResource CodeFont}"/>
+                </StackPanel>
+
+                <!-- Right: Parse Status / Caret / Stats / Size -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <!-- Parse Status Indicator -->
+                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,5,0">
+                        <Ellipse.Style>
+                            <Style TargetType="Ellipse">
+                                <Setter Property="Fill" Value="#BDBDBD"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ParseStatus}" Value="Valid">
+                                        <Setter Property="Fill" Value="{StaticResource SuccessBrush}"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ParseStatus}" Value="Invalid">
+                                        <Setter Property="Fill" Value="{StaticResource ErrorBrush}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Ellipse.Style>
+                    </Ellipse>
+                    <TextBlock Text="{Binding ParseStatus}" FontSize="12" Foreground="{StaticResource MutedForegroundBrush}" VerticalAlignment="Center"/>
+
+                    <TextBlock Text="|" FontSize="12" Foreground="{StaticResource BorderBrush}" Margin="10,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding CaretStatus}" FontSize="12" Foreground="{StaticResource MutedForegroundBrush}" VerticalAlignment="Center"/>
+
+                    <TextBlock Text="|" FontSize="12" Foreground="{StaticResource BorderBrush}" Margin="10,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding DocumentStats}" FontSize="12" Foreground="{StaticResource MutedForegroundBrush}" VerticalAlignment="Center"/>
+
+                    <TextBlock Text="|" FontSize="12" Foreground="{StaticResource BorderBrush}" Margin="10,0" VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding MinifiedSize}" Value="">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock FontSize="12" Foreground="{StaticResource MutedForegroundBrush}" VerticalAlignment="Center" ToolTip="Minified size (UTF-8)">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding MinifiedSize}" Value="">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                        <Run Text="Minified: "/><Run Text="{Binding MinifiedSize}"/>
+                    </TextBlock>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Toast Notification -->
+        <Border Grid.Row="0" Grid.RowSpan="4" Panel.ZIndex="2000"
+                Background="#E6323232"
+                CornerRadius="8"
+                Padding="16,10"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                Margin="0,0,0,40"
+                IsHitTestVisible="False"
+                Visibility="{Binding IsToastVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
             <StackPanel Orientation="Horizontal">
-                <TextBlock Text="Path: " FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource MutedForegroundBrush}" Margin="0,0,4,0"/>
-                <TextBlock Text="{Binding CurrentJsonPath}" Foreground="{StaticResource ForegroundBrush}" FontSize="12" TextTrimming="CharacterEllipsis" FontFamily="{StaticResource CodeFont}"/>
+                <Path Data="M9,20.42L2.79,14.21L5.62,11.38L9,14.77L18.88,4.88L21.71,7.71L9,20.42Z"
+                      Fill="{StaticResource SuccessBrush}" Width="13" Height="13" Stretch="Uniform" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding ToastMessage}" Foreground="White" FontSize="13" FontWeight="Medium"/>
             </StackPanel>
         </Border>
 
+        <!-- Save Overlay -->
+        <Grid Grid.Row="0" Grid.RowSpan="4" Panel.ZIndex="1000" Background="#7F000000" Visibility="{Binding IsSaveOverlayVisible, Converter={StaticResource BooleanToVisibilityConverter}}" d:Visibility="Visible">
+            <Grid.InputBindings>
+                <KeyBinding Key="Escape" Command="{Binding CancelSaveCommand}"/>
+            </Grid.InputBindings>
+            <Border Background="White" CornerRadius="12" Padding="20" HorizontalAlignment="Center" VerticalAlignment="Center" Effect="{StaticResource DropShadowEffect}">
+                <!-- Use a Style Trigger to resize based on confirmation state -->
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Width" Value="400"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsOverwriteConfirmationVisible}" Value="True">
+                                <Setter Property="Width" Value="900"/>
+                                <Setter Property="Height" Value="600"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+
+                <Grid>
+                    <!-- NORMAL SAVE STATE -->
+                    <StackPanel>
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Visible"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsOverwriteConfirmationVisible}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        
+                        <TextBlock Text="Save JSON Record" FontSize="18" FontWeight="Bold" Margin="0,0,0,15" Foreground="{StaticResource HeadingForegroundBrush}"/>
+                        
+                        <TextBlock Text="Name" Foreground="{StaticResource MutedForegroundBrush}" Margin="0,0,0,5"/>
+                        <TextBox Text="{Binding NewSaveName, UpdateSourceTrigger=PropertyChanged}" Padding="8" FontSize="14" Margin="0,0,0,20">
+                            <TextBox.InputBindings>
+                                <KeyBinding Key="Return" Command="{Binding ConfirmSaveCommand}"/>
+                            </TextBox.InputBindings>
+                        </TextBox>
+
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Content="Cancel" Command="{Binding CancelSaveCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0" Width="80"/>
+                            <Button Content="Save" Command="{Binding ConfirmSaveCommand}" Style="{StaticResource PrimaryButtonStyle}" Width="80"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- OVERWRITE CONFIRMATION STATE WITH DIFF -->
+                    <Grid Visibility="{Binding IsOverwriteConfirmationVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        
+                        <!-- Header -->
+                        <StackPanel Grid.Row="0" Margin="0,0,0,15">
+                            <TextBlock Text="Overwrite Warning" FontSize="18" FontWeight="Bold" Foreground="{StaticResource ErrorBrush}"/>
+                            <TextBlock Text="A record with this name already exists. Please review the changes below." Foreground="{StaticResource MutedForegroundBrush}" Margin="0,5,0,0"/>
+                        </StackPanel>
+
+                        <!-- Diff View -->
+                        <Grid Grid.Row="1" Margin="0,0,0,20">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="20"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Current (Saved) -->
+                            <Grid Grid.Column="0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="Current (Saved)" FontWeight="SemiBold" Foreground="{StaticResource MutedForegroundBrush}" Margin="0,0,0,5"/>
+                                <Border Grid.Row="1" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4" Background="#FAFAFA">
+                                    <avalonEdit:TextEditor
+                                        helpers:TextEditorBehavior.TextBinding="{Binding ExistingJsonContent, Mode=OneWay}"
+                                        helpers:TextEditorBehavior.DiffMode="Old"
+                                        helpers:TextEditorBehavior.CompareText="{Binding InputJson}"
+                                        ShowLineNumbers="True"
+                                        SyntaxHighlighting="Json"
+                                        FontFamily="{StaticResource CodeFont}"
+                                        FontSize="12"
+                                        IsReadOnly="True"
+                                        Background="Transparent"
+                                        Padding="5"/>
+                                </Border>
+                            </Grid>
+
+                            <!-- Divier -->
+                            <Path Grid.Column="1" Data="M0,0 L0,10" Stretch="Fill" Stroke="{StaticResource BorderBrush}" StrokeThickness="1" StrokeDashArray="2 2" HorizontalAlignment="Center" Margin="0,20"/>
+
+                            <!-- New (Input) -->
+                            <Grid Grid.Column="2">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="New (Input)" FontWeight="SemiBold" Foreground="{StaticResource SuccessBrush}" Margin="0,0,0,5"/>
+                                <Border Grid.Row="1" BorderBrush="{StaticResource SuccessBrush}" BorderThickness="1" CornerRadius="4" Background="#F0FDF4">
+                                    <avalonEdit:TextEditor
+                                        helpers:TextEditorBehavior.TextBinding="{Binding InputJson, Mode=OneWay}"
+                                        helpers:TextEditorBehavior.DiffMode="New"
+                                        helpers:TextEditorBehavior.CompareText="{Binding ExistingJsonContent}"
+                                        ShowLineNumbers="True"
+                                        SyntaxHighlighting="Json"
+                                        FontFamily="{StaticResource CodeFont}"
+                                        FontSize="12"
+                                        IsReadOnly="True"
+                                        Background="Transparent"
+                                        Padding="5"/>
+                                </Border>
+                            </Grid>
+                        </Grid>
+
+                        <!-- Footer Actions -->
+                        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
+                             <Button Content="Cancel" Command="{Binding CancelOverwriteCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0" Width="100"/>
+                             <Button Content="Overwrite" Command="{Binding ExecuteOverwriteCommand}" Style="{StaticResource PrimaryButtonStyle}" Background="{StaticResource ErrorBrush}" Width="120" ToolTip="Permanently overwrite the file"/>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
     </Grid>
 </Window>
