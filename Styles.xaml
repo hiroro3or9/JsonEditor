@@ -366,17 +366,17 @@
                                     <StackPanel Orientation="Horizontal" Grid.Column="2" WindowChrome.IsHitTestVisibleInChrome="True" Margin="0,0,8,0">
                                         
                                         <!-- Minimize -->
-                                        <Button Command="{x:Static SystemCommands.MinimizeWindowCommand}" Style="{StaticResource IconButtonStyle}" ToolTip="Minimize">
+                                        <Button Command="{x:Static SystemCommands.MinimizeWindowCommand}" Style="{StaticResource IconButtonStyle}" ToolTip="最小化">
                                             <Path Data="{StaticResource Icon.Minimize}" Stroke="{StaticResource MutedForegroundBrush}" StrokeThickness="1.5" Width="10" Height="10" Stretch="Uniform" VerticalAlignment="Center"/>
                                         </Button>
 
                                         <!-- Maximize/Restore -->
-                                        <Button Command="{x:Static SystemCommands.MaximizeWindowCommand}" Style="{StaticResource IconButtonStyle}" ToolTip="Maximize">
+                                        <Button Command="{x:Static SystemCommands.MaximizeWindowCommand}" Style="{StaticResource IconButtonStyle}" ToolTip="最大化 / 元に戻す">
                                             <Path Data="{StaticResource Icon.Maximize}" Stroke="{StaticResource MutedForegroundBrush}" StrokeThickness="1.5" Width="10" Height="10" Stretch="Uniform"/>
                                         </Button>
 
                                         <!-- Close -->
-                                        <Button Command="{x:Static SystemCommands.CloseWindowCommand}" ToolTip="Close">
+                                        <Button Command="{x:Static SystemCommands.CloseWindowCommand}" ToolTip="閉じる">
                                             <Button.Triggers>
                                                  <EventTrigger RoutedEvent="MouseEnter">
                                                       <BeginStoryboard>

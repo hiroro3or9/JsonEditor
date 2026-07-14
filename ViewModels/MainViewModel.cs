@@ -1,5 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using System.IO;
+using System.Text;
 using System.Text.Json;
 using JsonEditor.Models;
 using System.Collections.ObjectModel;
@@ -10,6 +12,32 @@ using System.Threading.Tasks;
 using JsonEditor.Services;
 
 namespace JsonEditor.ViewModels;
+
+/// <summary>
+/// エラー発生元（ジャンプ先）のエディタを示します。
+/// </summary>
+public enum EditorTarget
+{
+    Input,
+    Formatted
+}
+
+/// <summary>
+/// エラー位置へのカーソル移動要求の引数です。
+/// </summary>
+public class CaretJumpRequestedEventArgs : EventArgs
+{
+    public EditorTarget Target { get; }
+    public int Line { get; }
+    public int Column { get; }
+
+    public CaretJumpRequestedEventArgs(EditorTarget target, int line, int column)
+    {
+        Target = target;
+        Line = line;
+        Column = column;
+    }
+}
 
 /// <summary>
 /// アプリケーションのメイン画面用ViewModelです。
@@ -30,7 +58,7 @@ public partial class MainViewModel : ObservableObject
     private string formattedJson = string.Empty;
 
     /// <summary>
-    /// 最小化（Minify）され、置換ルールが適用されたJSON文字列です。
+    /// 最小化（Minify)され、置換ルールが適用されたJSON文字列です。
     /// </summary>
     [ObservableProperty]
     private string minifiedJson = string.Empty;
@@ -47,6 +75,19 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasError))]
     private string errorMessage = string.Empty;
+
+    /// <summary>
+    /// エラー位置の行番号（1始まり）です。ジャンプ可能な場合のみ値を持ちます。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanJumpToError))]
+    private long? errorLine;
+
+    /// <summary>
+    /// エラー位置の桁（1始まり、行内バイト位置による近似）です。
+    /// </summary>
+    [ObservableProperty]
+    private long? errorColumn;
 
     /// <summary>
     /// 現在のカーソル位置に対応するJSONパスです。
@@ -98,7 +139,7 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private string existingJsonContent = string.Empty;
-    
+
     public ObservableCollection<SavedJson> SavedItems { get; } = new();
 
     /// <summary>
@@ -107,14 +148,59 @@ public partial class MainViewModel : ObservableObject
     public bool HasError => !string.IsNullOrEmpty(ErrorMessage);
 
     /// <summary>
+    /// エラー位置へジャンプ可能かどうかを示します。
+    /// </summary>
+    public bool CanJumpToError => ErrorLine.HasValue;
+
+    /// <summary>
+    /// エラー位置へのカーソル移動をViewに要求するイベントです。
+    /// </summary>
+    public event EventHandler<CaretJumpRequestedEventArgs>? CaretJumpRequested;
+
+    /// <summary>
     /// 適用する置換ルールのコレクションです。
     /// </summary>
     public ObservableCollection<ReplacementRule> ReplacementRules { get; } = new();
 
-    private CancellationTokenSource? _formatCts;
+    private CancellationTokenSource? _inputCts;
+    private CancellationTokenSource? _formattedEditCts;
     private CancellationTokenSource? _minifyCts;
     private CancellationTokenSource? _toastCts;
     private readonly JsonStorageService _storageService;
+
+    /// <summary>
+    /// キャッシュノードを走査するバックグラウンド処理の直列化用ロックです。
+    /// </summary>
+    private readonly SemaphoreSlim _nodeLock = new(1, 1);
+
+    /// <summary>
+    /// 最後に正常パースできたJSONノードです（無変異で保持）。
+    /// ルール変更時はこのノードのクローンに置換を適用することで、再パースを回避します。
+    /// </summary>
+    private JsonNode? _cachedNode;
+
+    /// <summary>
+    /// FormattedJsonをコード側から設定中かどうか。
+    /// trueの間のOnFormattedJsonChangedは、同一パイプラインでMinify計算済みのためスキップします。
+    /// </summary>
+    private bool _isFormattedSetByCode;
+
+    /// <summary>
+    /// 現在のエラーの発生元エディタです。
+    /// </summary>
+    private EditorTarget _errorTarget = EditorTarget.Input;
+
+    /// <summary>
+    /// フォーカスアウト待ちの構文エラーです（入力中はバナーを出さず保留する）。
+    /// </summary>
+    private (EditorTarget Target, string Message, long? Line, long? Column)? _pendingError;
+
+    /// <summary>
+    /// エラーバナーの表示が許可されているかどうか。
+    /// エディタのフォーカスアウトでtrueになり、以降はエラーをリアルタイム表示する。
+    /// パース成功またはバナー消去でfalseに戻る。
+    /// </summary>
+    private bool _isErrorDisplayArmed;
 
     // オプションを再利用（パフォーマンス向上のため）
     private static readonly JsonSerializerOptions _formatOptions = new()
@@ -172,7 +258,7 @@ public partial class MainViewModel : ObservableObject
                 item.PropertyChanged += ReplacementRule_PropertyChanged;
             }
         }
-        
+
         TriggerMinifyUpdate();
     }
 
@@ -202,6 +288,8 @@ public partial class MainViewModel : ObservableObject
     {
         if (System.Windows.Clipboard.ContainsText())
         {
+            // 一括投入は「入力途中」ではないため、構文エラーを即時表示する
+            _isErrorDisplayArmed = true;
             InputJson = System.Windows.Clipboard.GetText();
         }
     }
@@ -210,9 +298,14 @@ public partial class MainViewModel : ObservableObject
     private void ClearInput()
     {
         InputJson = string.Empty;
-        FormattedJson = string.Empty;
+        SetFormattedByCode(string.Empty);
         MinifiedJson = string.Empty;
+        MinifiedSize = string.Empty;
+        DocumentStats = string.Empty;
         ErrorMessage = string.Empty;
+        ParseStatus = "Empty";
+        _cachedNode = null;
+        ClearErrorLocation();
     }
 
     [RelayCommand]
@@ -222,6 +315,74 @@ public partial class MainViewModel : ObservableObject
         {
             System.Windows.Clipboard.SetText(MinifiedJson);
             ShowToast("Minified JSON copied to clipboard");
+        }
+    }
+
+    /// <summary>
+    /// ファイルダイアログでJSONファイルを開き、入力エディタに読み込みます。
+    /// </summary>
+    [RelayCommand]
+    private async Task OpenFile()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Open JSON File",
+            Filter = "JSON files (*.json)|*.json|All files (*.*)|*.*"
+        };
+
+        if (dialog.ShowDialog() == true)
+        {
+            await LoadFileAsync(dialog.FileName);
+        }
+    }
+
+    /// <summary>
+    /// 指定パスのファイルを入力エディタに読み込みます（ドラッグ&ドロップからも使用）。
+    /// </summary>
+    public async Task LoadFileAsync(string path)
+    {
+        try
+        {
+            // 一括投入は「入力途中」ではないため、構文エラーを即時表示する
+            _isErrorDisplayArmed = true;
+            InputJson = await File.ReadAllTextAsync(path);
+            ShowToast($"Opened \"{Path.GetFileName(path)}\"");
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Error: Failed to open file. {ex.Message}";
+            ClearErrorLocation();
+        }
+    }
+
+    /// <summary>
+    /// 整形済みJSON（無ければ入力JSON）をファイルに保存します。
+    /// </summary>
+    [RelayCommand]
+    private async Task SaveFile()
+    {
+        var content = !string.IsNullOrEmpty(FormattedJson) ? FormattedJson : InputJson;
+        if (string.IsNullOrWhiteSpace(content)) return;
+
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Save JSON File",
+            Filter = "JSON files (*.json)|*.json|All files (*.*)|*.*",
+            FileName = "data.json"
+        };
+
+        if (dialog.ShowDialog() == true)
+        {
+            try
+            {
+                await File.WriteAllTextAsync(dialog.FileName, content);
+                ShowToast($"Saved \"{Path.GetFileName(dialog.FileName)}\"");
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Error: Failed to save file. {ex.Message}";
+                ClearErrorLocation();
+            }
         }
     }
 
@@ -268,7 +429,7 @@ public partial class MainViewModel : ObservableObject
 
         // Check for existing item
         var existing = SavedItems.FirstOrDefault(x => x.Name.Equals(NewSaveName, StringComparison.OrdinalIgnoreCase));
-        
+
         if (existing != null)
         {
             ExistingJsonContent = existing.Content;
@@ -285,7 +446,7 @@ public partial class MainViewModel : ObservableObject
     {
         var existing = SavedItems.FirstOrDefault(x => x.Name.Equals(NewSaveName, StringComparison.OrdinalIgnoreCase));
         var item = existing ?? new SavedJson { Name = NewSaveName, CreatedAt = DateTime.Now };
-        
+
         await PerformSave(item);
     }
 
@@ -299,10 +460,10 @@ public partial class MainViewModel : ObservableObject
     {
         item.Content = InputJson;
         await _storageService.SaveAsync(item);
-        
+
         // Reload to ensure we have correct file path/ID and list state
         LoadSavedItems();
-        
+
         IsSaveOverlayVisible = false;
         IsOverwriteConfirmationVisible = false;
 
@@ -314,6 +475,8 @@ public partial class MainViewModel : ObservableObject
     {
         if (item != null)
         {
+            // 一括投入は「入力途中」ではないため、構文エラーを即時表示する
+            _isErrorDisplayArmed = true;
             InputJson = item.Content;
         }
     }
@@ -342,25 +505,171 @@ public partial class MainViewModel : ObservableObject
     private void DismissError()
     {
         ErrorMessage = string.Empty;
+        ClearErrorLocation();
+    }
+
+    /// <summary>
+    /// エラー位置への移動をViewに要求します（エラーバナークリック時）。
+    /// </summary>
+    [RelayCommand]
+    private void JumpToError()
+    {
+        if (ErrorLine is long line)
+        {
+            var column = (int)Math.Max(1, ErrorColumn ?? 1);
+            CaretJumpRequested?.Invoke(this, new CaretJumpRequestedEventArgs(_errorTarget, (int)line, column));
+        }
     }
 
     partial void OnInputJsonChanged(string value)
     {
-        ErrorMessage = string.Empty;
-        TriggerFormatUpdate(value);
+        // エラーの消去はパイプライン側で行う（打鍵毎に消すとバナーが点滅するため）
+        TriggerInputUpdate(value);
     }
 
     partial void OnFormattedJsonChanged(string value)
     {
-        ErrorMessage = string.Empty;
-        TriggerMinifyUpdate();
+        // コード起点の更新（入力パイプライン経由）ではMinifiedも計算済みのため何もしない。
+        // ユーザーがFormattedエディタを直接編集した場合のみ再パースする。
+        if (_isFormattedSetByCode) return;
+
+        TriggerFormattedEditUpdate(value);
     }
 
-    private async void TriggerFormatUpdate(string json)
+    /// <summary>
+    /// エディタのフォーカスアウト時にViewから呼ばれます。
+    /// 保留中の構文エラーがあれば表示し、以降のエラー表示を許可します。
+    /// </summary>
+    public void NotifyEditorLostFocus()
     {
-        _formatCts?.Cancel();
-        _formatCts = new CancellationTokenSource();
-        var token = _formatCts.Token;
+        _isErrorDisplayArmed = true;
+
+        if (_pendingError is { } pending)
+        {
+            _pendingError = null;
+            ErrorMessage = pending.Message;
+            SetErrorLocation(pending.Target, pending.Line, pending.Column);
+        }
+    }
+
+    /// <summary>
+    /// 構文エラーを報告します。
+    /// 表示が許可されていれば即時バナー表示し、入力中（未許可）なら保留します。
+    /// ステータスバーのパース状態は常に即時更新します。
+    /// </summary>
+    private void ReportParseError(EditorTarget target, string message, long? line, long? column)
+    {
+        ParseStatus = "Invalid";
+
+        if (_isErrorDisplayArmed)
+        {
+            _pendingError = null;
+            ErrorMessage = message;
+            SetErrorLocation(target, line, column);
+        }
+        else
+        {
+            _pendingError = (target, message, line, column);
+        }
+    }
+
+    /// <summary>
+    /// OnFormattedJsonChangedの再パースを抑制しつつFormattedJsonを設定します。
+    /// </summary>
+    private void SetFormattedByCode(string value)
+    {
+        _isFormattedSetByCode = true;
+        try
+        {
+            FormattedJson = value;
+        }
+        finally
+        {
+            _isFormattedSetByCode = false;
+        }
+    }
+
+    private void SetErrorLocation(EditorTarget target, long? line, long? column)
+    {
+        _errorTarget = target;
+        ErrorLine = line;
+        ErrorColumn = column;
+    }
+
+    private void ClearErrorLocation()
+    {
+        ErrorLine = null;
+        ErrorColumn = null;
+        _pendingError = null;
+        _isErrorDisplayArmed = false;
+    }
+
+    /// <summary>
+    /// パース結果です。成功時はNode（ルートが"null"リテラルの場合はnull）を持ちます。
+    /// </summary>
+    private sealed record ParseOutcome(
+        JsonNode? Node,
+        string? Formatted,
+        string? Error,
+        long? ErrorLine,
+        long? ErrorColumn);
+
+    /// <summary>
+    /// JSON文字列をパースし、必要に応じて整形文字列も生成します。
+    /// </summary>
+    private static ParseOutcome TryParse(string json, bool produceFormatted)
+    {
+        try
+        {
+            var node = JsonNode.Parse(json);
+
+            // ルート"null"リテラルの場合、JsonNode.Parseはnullを返す（有効なJSON）
+            string? formatted = produceFormatted
+                ? (node?.ToJsonString(_formatOptions) ?? "null")
+                : null;
+
+            return new ParseOutcome(node, formatted, null, null, null);
+        }
+        catch (JsonException ex)
+        {
+            // LineNumber/BytePositionInLineは0始まりのため1始まりに変換
+            return new ParseOutcome(null, null, $"Error: {ex.Message}",
+                ex.LineNumber + 1, ex.BytePositionInLine + 1);
+        }
+    }
+
+    /// <summary>
+    /// パース成功時の共通後処理です。キャッシュを更新し、Minify再計算をチェーンします。
+    /// </summary>
+    private void ApplyValidParse(JsonNode? node)
+    {
+        _cachedNode = node;
+        ErrorMessage = string.Empty;
+        ParseStatus = "Valid";
+        ClearErrorLocation();
+
+        if (node == null)
+        {
+            // ルートが"null"リテラルの場合はMinify結果も自明
+            MinifiedJson = "null";
+            MinifiedSize = FormatByteSize(4);
+        }
+        else
+        {
+            TriggerMinifyUpdate();
+        }
+    }
+
+    /// <summary>
+    /// 入力JSON変更時のパイプラインです。
+    /// 1回のパースでFormatted/統計を生成し、Minifyはキャッシュノードから再パースなしで計算します
+    /// （旧実装は入力→Format→Minifyで同じJSONを複数回パースしていた）。
+    /// </summary>
+    private async void TriggerInputUpdate(string json)
+    {
+        _inputCts?.Cancel();
+        _inputCts = new CancellationTokenSource();
+        var token = _inputCts.Token;
 
         try
         {
@@ -371,10 +680,14 @@ public partial class MainViewModel : ObservableObject
 
             if (string.IsNullOrWhiteSpace(json))
             {
-                FormattedJson = string.Empty;
+                _cachedNode = null;
+                SetFormattedByCode(string.Empty);
+                MinifiedJson = string.Empty;
+                MinifiedSize = string.Empty;
                 ErrorMessage = string.Empty;
                 ParseStatus = "Empty";
                 DocumentStats = string.Empty;
+                ClearErrorLocation();
                 return;
             }
 
@@ -389,100 +702,157 @@ public partial class MainViewModel : ObservableObject
                 }
                 var stats = $"{json.Length:N0} chars, {lineCount:N0} lines";
 
-                try
-                {
-                    using var doc = JsonDocument.Parse(json);
-                    var formatted = JsonSerializer.Serialize(doc.RootElement, _formatOptions);
-                    return (Formatted: formatted, Error: string.Empty, Stats: stats);
-                }
-                catch (JsonException ex)
-                {
-                    return (Formatted: (string?)null, Error: $"Error: {ex.Message}", Stats: stats);
-                }
+                return (Parse: TryParse(json, produceFormatted: true), Stats: stats);
             }, token);
 
             if (token.IsCancellationRequested) return;
 
             DocumentStats = result.Stats;
 
-            if (result.Error != string.Empty)
+            if (result.Parse.Error != null)
             {
-                ErrorMessage = result.Error;
-                ParseStatus = "Invalid";
-                // エラー時は古いFormattedJsonを保持する仕様とする（点滅防止）
+                // エラー時は古いFormatted/Minifiedを保持する仕様とする（点滅防止）
+                ReportParseError(EditorTarget.Input, result.Parse.Error, result.Parse.ErrorLine, result.Parse.ErrorColumn);
             }
-            else if (result.Formatted != null)
+            else
             {
-                FormattedJson = result.Formatted;
-                ErrorMessage = string.Empty; // 成功時はエラークリア
-                ParseStatus = "Valid";
+                SetFormattedByCode(result.Parse.Formatted!);
+                ApplyValidParse(result.Parse.Node);
             }
         }
         catch (TaskCanceledException)
         {
             // キャンセル時は何もしない
         }
+        catch (Exception ex)
+        {
+            // async voidのため、想定外の例外はアプリを落とさずエラー表示する
+            ErrorMessage = $"Error: {ex.Message}";
+            ClearErrorLocation();
+        }
     }
 
-    private async void TriggerMinifyUpdate()
+    /// <summary>
+    /// ユーザーがFormattedエディタを直接編集した場合の再パースパイプラインです。
+    /// </summary>
+    private async void TriggerFormattedEditUpdate(string json)
     {
-        _minifyCts?.Cancel();
-        _minifyCts = new CancellationTokenSource();
-        var token = _minifyCts.Token;
-        var json = FormattedJson;
-        // ルールのスナップショットを作成し、別スレッドでの処理中のコレクション変更による競合を回避
-        var rulesSnapshot = ReplacementRules.ToList();
+        _formattedEditCts?.Cancel();
+        _formattedEditCts = new CancellationTokenSource();
+        var token = _formattedEditCts.Token;
 
         try
         {
-            // 連鎖更新のため、わずかに短いデバウンス時間を設定
             await Task.Delay(200, token);
 
             if (token.IsCancellationRequested) return;
 
             if (string.IsNullOrWhiteSpace(json))
             {
+                _cachedNode = null;
                 MinifiedJson = string.Empty;
                 MinifiedSize = string.Empty;
+                ErrorMessage = string.Empty;
+                ClearErrorLocation();
                 return;
             }
 
-            var result = await Task.Run(() =>
-            {
-                try
-                {
-                    var node = JsonNode.Parse(json);
-                    if (node != null && rulesSnapshot.Count > 0)
-                    {
-                        // スレッドセーフなスナップショット（List）を適用
-                        Helpers.JsonReplacer.ApplyReplacements(node, rulesSnapshot);
-                    }
-
-                    var minified = node?.ToJsonString(_minifyOptions) ?? string.Empty;
-                    var bytes = System.Text.Encoding.UTF8.GetByteCount(minified);
-                    return (Minified: minified, Error: string.Empty, Size: FormatByteSize(bytes));
-                }
-                catch (JsonException ex)
-                {
-                    return (Minified: (string?)null, Error: $"Error: {ex.Message}", Size: string.Empty);
-                }
-            }, token);
+            var result = await Task.Run(() => TryParse(json, produceFormatted: false), token);
 
             if (token.IsCancellationRequested) return;
 
-            if (result.Error != string.Empty)
+            if (result.Error != null)
             {
-                ErrorMessage = result.Error;
+                ReportParseError(EditorTarget.Formatted, result.Error, result.ErrorLine, result.ErrorColumn);
             }
-            else if (result.Minified != null)
+            else
             {
-                MinifiedJson = result.Minified;
-                MinifiedSize = result.Size;
+                ApplyValidParse(result.Node);
             }
         }
         catch (TaskCanceledException)
         {
             // キャンセル時は何もしない
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Error: {ex.Message}";
+            ClearErrorLocation();
+        }
+    }
+
+    /// <summary>
+    /// Minify再計算です（パース成功後のチェーン、および置換ルール変更時に呼ばれる）。
+    /// キャッシュ済みノードを使うため再パースは発生しません。
+    /// 置換ルールがある場合のみクローンに適用し、キャッシュノードは常に無変異を保ちます。
+    /// </summary>
+    private async void TriggerMinifyUpdate()
+    {
+        _minifyCts?.Cancel();
+        _minifyCts = new CancellationTokenSource();
+        var token = _minifyCts.Token;
+
+        try
+        {
+            await Task.Delay(200, token);
+
+            if (token.IsCancellationRequested) return;
+
+            // デバウンス後に最新の状態を読む（進行中のパースパイプラインの結果を反映しやすくするため）
+            var node = _cachedNode;
+            if (node == null)
+            {
+                // 有効なパース結果が無い（未入力・エラー中・ルートnull）ため何もしない
+                return;
+            }
+
+            // 空クエリのルール（未入力のプレースホルダ行）は除外し、不要なクローン/走査を避ける
+            var rulesSnapshot = ReplacementRules
+                .Where(r => !string.IsNullOrEmpty(r.Query))
+                .ToList();
+
+            // キャッシュノードへの並行アクセスを直列化する。
+            // JsonNodeは遅延マテリアライズのためスレッドセーフではなく、
+            // 前回のTask.Runが完走中に次の走査が始まると競合する可能性がある。
+            await _nodeLock.WaitAsync(token);
+            try
+            {
+                var result = await Task.Run(() =>
+                {
+                    var target = node;
+                    if (rulesSnapshot.Count > 0)
+                    {
+                        target = node.DeepClone();
+                        Helpers.JsonReplacer.ApplyReplacements(target, rulesSnapshot);
+                    }
+
+                    var minified = target.ToJsonString(_minifyOptions);
+                    var bytes = Encoding.UTF8.GetByteCount(minified);
+                    return (Minified: minified, Size: FormatByteSize(bytes));
+                }, token);
+
+                if (token.IsCancellationRequested) return;
+
+                MinifiedJson = result.Minified;
+                MinifiedSize = result.Size;
+            }
+            finally
+            {
+                _nodeLock.Release();
+            }
+        }
+        catch (TaskCanceledException)
+        {
+            // キャンセル時は何もしない
+        }
+        catch (OperationCanceledException)
+        {
+            // WaitAsyncのキャンセル
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Error: {ex.Message}";
+            ClearErrorLocation();
         }
     }
 
@@ -493,4 +863,3 @@ public partial class MainViewModel : ObservableObject
         return $"{bytes / (1024.0 * 1024.0):N2} MB";
     }
 }
-

@@ -7,16 +7,19 @@
         xmlns:helpers="clr-namespace:JsonEditor.Helpers"
         xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit"
         mc:Ignorable="d"
-        Title="Json Editor" Height="650" Width="1100"
+        Title="Json Editor" Height="650" Width="1200"
         Icon="/Assets/app_icon.ico"
         Style="{StaticResource ModernWindowStyle}"
         Topmost="{Binding IsTopmost}"
+        AllowDrop="True"
         Padding="15">
 
     <Window.InputBindings>
         <KeyBinding Modifiers="Ctrl+Shift" Key="C" Command="{Binding CopyMinifiedCommand}"/>
         <KeyBinding Modifiers="Ctrl+Shift" Key="V" Command="{Binding PasteToInputCommand}"/>
         <KeyBinding Modifiers="Ctrl" Key="S" Command="{Binding ShowSaveOverlayCommand}"/>
+        <KeyBinding Modifiers="Ctrl" Key="O" Command="{Binding OpenFileCommand}"/>
+        <KeyBinding Modifiers="Ctrl+Shift" Key="S" Command="{Binding SaveFileCommand}"/>
     </Window.InputBindings>
 
     <Window.Resources>
@@ -81,12 +84,29 @@
             <DockPanel Grid.Row="0" Grid.Column="0" LastChildFill="False" Margin="0,0,0,8">
                 <TextBlock Text="Input JSON" Style="{StaticResource SectionHeaderStyle}" VerticalAlignment="Center"/>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Menu Background="Transparent" Margin="0,0,5,0" VerticalAlignment="Center">
-                        <MenuItem Header="Load Record"
-                                  ItemsSource="{Binding SavedItems}"
+                    <!-- ファイル系操作: ディスク上の.jsonファイルを開く -->
+                    <Button Command="{Binding OpenFileCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,5,0"
+                            ToolTip="PC上の .json ファイルを開きます（Ctrl+O）。ウィンドウへのドラッグ＆ドロップでも読み込めます">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="📂" Margin="0,0,4,0"/>
+                            <TextBlock Text="Open File" />
+                        </StackPanel>
+                    </Button>
+
+                    <!-- レコード系操作: アプリ内に保存されるスナップショット（ファイルではない）をひとつのメニューに集約 -->
+                    <Menu Background="Transparent" Margin="0,0,5,0" VerticalAlignment="Center"
+                          ToolTip="Record はこのアプリ内に保存されるスナップショットです（PC上のファイルではありません）">
+                        <MenuItem Header="🗂 Records"
                                   Foreground="{StaticResource PrimaryBrush}"
                                   FontWeight="SemiBold"
-                                  FontSize="12"
+                                  FontSize="12">
+                            <MenuItem Header="💾 Save Current as Record…"
+                                      Command="{Binding ShowSaveOverlayCommand}"
+                                      InputGestureText="Ctrl+S"
+                                      ToolTip="現在の Input JSON に名前を付けてアプリ内に保存します"/>
+                            <Separator/>
+                            <MenuItem Header="Load Record"
+                                  ItemsSource="{Binding SavedItems}"
                                   Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}">
                             <MenuItem.Style>
                                 <Style TargetType="MenuItem">
@@ -100,43 +120,55 @@
                             </MenuItem.Style>
                             <MenuItem.ItemContainerStyle>
                                 <Style TargetType="MenuItem">
-                                    <Setter Property="Header" Value="{Binding Name}" />
                                     <!-- Bind Command to the Parent MenuItem's Tag (MainViewModel)
                                          NOTE: サブメニュー項目コンテナから見た親MenuItem(Load Record)はLevel=1。
-                                         Level=2では祖先が見つからずCommandがnullになりクリックが無反応だった。
-                                         (Icon内のButtonは自身を包むコンテナがLevel=1になるためLevel=2が正しい) -->
+                                         Level=2では祖先が見つからずCommandがnullになりクリックが無反応だった。 -->
                                     <Setter Property="Command" Value="{Binding Tag.LoadJsonCommand, RelativeSource={RelativeSource AncestorType=MenuItem, AncestorLevel=1}}" />
                                     <Setter Property="CommandParameter" Value="{Binding}" />
-                                    <Setter Property="Icon">
-                                        <Setter.Value>
-                                            <Button Style="{StaticResource IconButtonStyle}" 
-                                                    Command="{Binding Tag.DeleteSavedJsonCommand, RelativeSource={RelativeSource AncestorType=MenuItem, AncestorLevel=2}}"
-                                                    CommandParameter="{Binding}"
-                                                    ToolTip="Delete">
-                                                <TextBlock Text="❌" FontSize="10"/>
-                                            </Button>
-                                        </Setter.Value>
-                                    </Setter>
                                 </Style>
                             </MenuItem.ItemContainerStyle>
+                            <!-- NOTE: 削除ボタンは以前 ItemContainerStyle の Setter で Icon に
+                                 Buttonインスタンスを直接指定していたが、Setterの値は全項目で共有される
+                                 単一インスタンスのため、UI要素としては正しく機能しない（削除が効かない原因）。
+                                 DataTemplateなら項目ごとにインスタンス化されるため ItemTemplate 方式に変更。 -->
+                            <MenuItem.ItemTemplate>
+                                <DataTemplate>
+                                    <!-- 固定幅にしないと項目ごとに自然幅となり、削除ボタンの位置が
+                                         名前の長さに応じてバラバラになる。名前列は省略表示+ToolTipで対応。 -->
+                                    <Grid Width="220">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding Name}"
+                                                   VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   ToolTip="{Binding Name}"/>
+                                        <Button Grid.Column="1"
+                                                Margin="12,0,0,0"
+                                                Width="24" Height="24"
+                                                Style="{StaticResource IconButtonStyle}"
+                                                Command="{Binding Tag.DeleteSavedJsonCommand, RelativeSource={RelativeSource AncestorType=MenuItem, AncestorLevel=2}}"
+                                                CommandParameter="{Binding}"
+                                                ToolTip="このRecordを削除">
+                                            <Path Data="{StaticResource Icon.Delete}" Fill="{StaticResource ErrorBrush}" Width="12" Height="12" Stretch="Uniform"/>
+                                        </Button>
+                                    </Grid>
+                                </DataTemplate>
+                            </MenuItem.ItemTemplate>
+                            </MenuItem>
                         </MenuItem>
                     </Menu>
 
-                    <Button Command="{Binding DataContext.ShowSaveOverlayCommand, RelativeSource={RelativeSource AncestorType=Window}}" Style="{StaticResource SecondaryButtonStyle}" ToolTip="Save current JSON as Base">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="💾" Margin="0,0,4,0"/>
-                            <TextBlock Text="Save" />
-                        </StackPanel>
-                    </Button>
-                    
-                    <Button Command="{Binding PasteToInputCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="5,0,0,0" ToolTip="Paste from Clipboard (Ctrl+Shift+V)">
+                    <Button Command="{Binding PasteToInputCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="5,0,0,0" ToolTip="クリップボードから貼り付け（Ctrl+Shift+V）">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource Icon.Paste}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="14" Height="14" Stretch="Uniform"/>
                             <TextBlock Text="Paste" Margin="6,0,0,0"/>
                         </StackPanel>
                     </Button>
 
-                    <Button Command="{Binding ClearInputCommand}" Style="{StaticResource IconButtonStyle}" Margin="5,0,0,0" ToolTip="Clear Input">
+                    <Button Command="{Binding ClearInputCommand}" Style="{StaticResource IconButtonStyle}" Margin="5,0,0,0" ToolTip="入力をクリア">
                         <Path Data="{StaticResource Icon.Delete}" Fill="{StaticResource MutedForegroundBrush}" Width="14" Height="14" Stretch="Uniform"/>
                     </Button>
                 </StackPanel>
@@ -147,9 +179,11 @@
                 <Border Style="{StaticResource CardShadowStyle}"/>
                 <Border Style="{StaticResource EditorCardStyle}">
                     <avalonEdit:TextEditor
+                        x:Name="InputEditor"
                         helpers:TextEditorBehavior.TextBinding="{Binding InputJson, UpdateSourceTrigger=PropertyChanged}"
                         helpers:TextEditorBehavior.ReplacementRules="{Binding ReplacementRules}"
                         helpers:TextEditorBehavior.EnableFolding="True"
+                        helpers:TextEditorBehavior.EnableSearch="True"
                         ShowLineNumbers="True"
                         SyntaxHighlighting="Json"
                         FontFamily="{StaticResource CodeFont}"
@@ -168,6 +202,13 @@
             <DockPanel Grid.Row="0" Grid.Column="2" LastChildFill="False" Margin="0,0,0,8">
                 <TextBlock Text="Formatted" Style="{StaticResource SectionHeaderStyle}" VerticalAlignment="Center"/>
                 <Path Data="M0,0 L4,4 L0,8" Stroke="{StaticResource AccentSolidBrush}" StrokeThickness="2" Margin="8,0,0,0" VerticalAlignment="Center" Opacity="0.5"/>
+
+                <Button DockPanel.Dock="Right" Command="{Binding SaveFileCommand}" Style="{StaticResource SecondaryButtonStyle}" ToolTip="整形済みJSONを .json ファイルとしてPCに保存します（Ctrl+Shift+S）">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="📤" Margin="0,0,4,0"/>
+                        <TextBlock Text="Save to File" />
+                    </StackPanel>
+                </Button>
             </DockPanel>
 
             <!-- Formatted Editor Card -->
@@ -175,9 +216,11 @@
                 <Border Style="{StaticResource CardShadowStyle}"/>
                 <Border Style="{StaticResource EditorCardStyle}">
                     <avalonEdit:TextEditor
+                        x:Name="FormattedEditor"
                         helpers:TextEditorBehavior.TextBinding="{Binding FormattedJson, UpdateSourceTrigger=PropertyChanged}"
                         helpers:TextEditorBehavior.ReplacementRules="{Binding ReplacementRules}"
                         helpers:TextEditorBehavior.EnableFolding="True"
+                        helpers:TextEditorBehavior.EnableSearch="True"
                         ShowLineNumbers="True"
                         SyntaxHighlighting="Json"
                         FontFamily="{StaticResource CodeFont}"
@@ -196,8 +239,8 @@
                 <TextBlock Text="Minified" Style="{StaticResource SectionHeaderStyle}" VerticalAlignment="Center"/>
                 
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <CheckBox Content="📌 Topmost" IsChecked="{Binding IsTopmost}" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="Keep window on top"/>
-                    <Button Command="{Binding CopyMinifiedCommand}" Style="{StaticResource PrimaryButtonStyle}" ToolTip="Copy Minified JSON (Ctrl+Shift+C)">
+                    <CheckBox Content="📌 Topmost" IsChecked="{Binding IsTopmost}" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="ウィンドウを常に最前面に表示"/>
+                    <Button Command="{Binding CopyMinifiedCommand}" Style="{StaticResource PrimaryButtonStyle}" ToolTip="Minified JSON をコピー（Ctrl+Shift+C）">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource Icon.Copy}" Fill="White" Width="14" Height="14" Stretch="Uniform"/>
                             <TextBlock Text="Copy" Margin="6,0,0,0"/>
@@ -214,6 +257,7 @@
                         helpers:TextEditorBehavior.TextBinding="{Binding MinifiedJson, Mode=OneWay}"
                         helpers:TextEditorBehavior.ReplacementRules="{Binding ReplacementRules}"
                         helpers:TextEditorBehavior.EnableFolding="True"
+                        helpers:TextEditorBehavior.EnableSearch="True"
                         IsReadOnly="True"
                         ShowLineNumbers="True"
                         SyntaxHighlighting="Json"
@@ -306,7 +350,7 @@
                                             Command="{Binding DataContext.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}" 
                                             CommandParameter="{Binding}"
                                             Style="{StaticResource IconButtonStyle}"
-                                            ToolTip="Remove Rule"
+                                            ToolTip="ルールを削除"
                                             Foreground="{StaticResource ErrorBrush}">
                                         <Path Data="{StaticResource Icon.Delete}" Fill="#FF5252" Width="14" Height="14" Stretch="Uniform"/>
                                     </Button>
@@ -347,12 +391,30 @@
                       Stretch="Uniform" 
                       Margin="0,0,10,0" VerticalAlignment="Top"/>
                 
-                <TextBlock Grid.Column="1" Text="{Binding ErrorMessage}" Foreground="{StaticResource ErrorBrush}" FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Background="Transparent">
+                    <StackPanel.InputBindings>
+                        <MouseBinding MouseAction="LeftClick" Command="{Binding JumpToErrorCommand}"/>
+                    </StackPanel.InputBindings>
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Style.Triggers>
+                                <!-- エラー位置が特定できている場合のみクリック可能な見た目にする -->
+                                <DataTrigger Binding="{Binding CanJumpToError}" Value="True">
+                                    <Setter Property="Cursor" Value="Hand"/>
+                                    <Setter Property="ToolTip" Value="クリックでエラー位置へ移動"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <TextBlock Text="{Binding ErrorMessage}" Foreground="{StaticResource ErrorBrush}" FontWeight="Medium" TextWrapping="Wrap"/>
+                    <TextBlock Text="クリックでエラー位置へ移動" FontSize="11" Foreground="{StaticResource MutedForegroundBrush}" Margin="0,3,0,0"
+                               Visibility="{Binding CanJumpToError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                </StackPanel>
 
                 <Button Grid.Column="2" 
                         Command="{Binding DismissErrorCommand}"
                         Style="{StaticResource IconButtonStyle}"
-                        ToolTip="Dismiss"
+                        ToolTip="エラー表示を閉じる"
                         VerticalAlignment="Top"
                         Margin="10,0,0,0">
                     <Path Data="{StaticResource Icon.Delete}" Fill="{StaticResource ErrorBrush}" Width="12" Height="12" Stretch="Uniform"/>
@@ -369,7 +431,7 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Left: JSON Path (Click to copy) -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Background="Transparent" Cursor="Hand" ToolTip="Click to copy path">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Background="Transparent" Cursor="Hand" ToolTip="クリックでJSONパスをコピー">
                     <StackPanel.InputBindings>
                         <MouseBinding MouseAction="LeftClick" Command="{Binding CopyPathCommand}" />
                     </StackPanel.InputBindings>
@@ -414,7 +476,7 @@
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
-                    <TextBlock FontSize="12" Foreground="{StaticResource MutedForegroundBrush}" VerticalAlignment="Center" ToolTip="Minified size (UTF-8)">
+                    <TextBlock FontSize="12" Foreground="{StaticResource MutedForegroundBrush}" VerticalAlignment="Center" ToolTip="Minified のサイズ（UTF-8換算）">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
                                 <Style.Triggers>
@@ -568,7 +630,7 @@
                         <!-- Footer Actions -->
                         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
                              <Button Content="Cancel" Command="{Binding CancelOverwriteCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0" Width="100"/>
-                             <Button Content="Overwrite" Command="{Binding ExecuteOverwriteCommand}" Style="{StaticResource PrimaryButtonStyle}" Background="{StaticResource ErrorBrush}" Width="120" ToolTip="Permanently overwrite the file"/>
+                             <Button Content="Overwrite" Command="{Binding ExecuteOverwriteCommand}" Style="{StaticResource PrimaryButtonStyle}" Background="{StaticResource ErrorBrush}" Width="120" ToolTip="保存済みのRecordをこの内容で上書きします（元に戻せません）"/>
                         </StackPanel>
                     </Grid>
                 </Grid>
