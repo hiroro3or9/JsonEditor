@@ -19,7 +19,21 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        DataContext = new ViewModels.MainViewModel();
+        var viewModel = new ViewModels.MainViewModel();
+        DataContext = viewModel;
+
+        viewModel.CaretJumpRequested += OnCaretJumpRequested;
+
+        // 構文エラーバナーは入力中に出すと点滅してうるさいため、
+        // エディタのフォーカスアウト時に表示を許可する（LostFocusはTextAreaからバブルしてくる）
+        InputEditor.LostFocus += (_, _) => viewModel.NotifyEditorLostFocus();
+        FormattedEditor.LostFocus += (_, _) => viewModel.NotifyEditorLostFocus();
+
+        // ファイルのドラッグ&ドロップ読み込み。
+        // AvalonEditはテキストD&Dを自前処理するため、Preview(トンネル)イベントで
+        // FileDropのみ先取りする。
+        PreviewDragOver += OnPreviewDragOver;
+        PreviewDrop += OnPreviewDrop;
 
         CommandBindings.Add(new CommandBinding(SystemCommands.CloseWindowCommand, OnCloseWindow));
         CommandBindings.Add(new CommandBinding(SystemCommands.MaximizeWindowCommand, OnMaximizeWindow, OnCanResizeWindow));
@@ -186,5 +200,47 @@ public partial class MainWindow : Window
     private void OnRestoreWindow(object target, ExecutedRoutedEventArgs e)
     {
         SystemCommands.RestoreWindow(this);
+    }
+
+    /// <summary>
+    /// エラーバナークリック時に、エラー発生元エディタの該当位置へカーソルを移動します。
+    /// </summary>
+    private void OnCaretJumpRequested(object? sender, ViewModels.CaretJumpRequestedEventArgs e)
+    {
+        var editor = e.Target == ViewModels.EditorTarget.Formatted ? FormattedEditor : InputEditor;
+        if (editor.Document == null) return;
+
+        var line = Math.Clamp(e.Line, 1, editor.Document.LineCount);
+        var docLine = editor.Document.GetLineByNumber(line);
+        // BytePositionInLine由来のため、マルチバイト文字を含む行では近似値になる
+        var column = Math.Clamp(e.Column, 1, docLine.Length + 1);
+
+        editor.TextArea.Caret.Line = line;
+        editor.TextArea.Caret.Column = column;
+        editor.ScrollTo(line, column);
+        editor.Focus();
+    }
+
+    private void OnPreviewDragOver(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+        }
+    }
+
+    private async void OnPreviewDrop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
+            e.Data.GetData(DataFormats.FileDrop) is string[] files &&
+            files.Length > 0)
+        {
+            e.Handled = true;
+            if (DataContext is ViewModels.MainViewModel vm)
+            {
+                await vm.LoadFileAsync(files[0]);
+            }
+        }
     }
 }

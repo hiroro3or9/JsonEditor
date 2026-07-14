@@ -1,6 +1,7 @@
 using ICSharpCode.AvalonEdit;
 using ICSharpCode.AvalonEdit.Folding;
 using ICSharpCode.AvalonEdit.Rendering;
+using ICSharpCode.AvalonEdit.Search;
 using JsonEditor.Models;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -559,6 +560,53 @@ public class TextEditorBehavior
         catch
         {
              // Ignore
+        }
+    }
+
+    #endregion
+
+    #region Search
+
+    /// <summary>
+    /// エディタ内検索パネル(Ctrl+F)の有効/無効を制御する添付プロパティです。
+    /// AvalonEdit標準のSearchPanelをTextAreaにインストールします。
+    /// </summary>
+    public static readonly DependencyProperty EnableSearchProperty =
+        DependencyProperty.RegisterAttached(
+            "EnableSearch",
+            typeof(bool),
+            typeof(TextEditorBehavior),
+            new PropertyMetadata(false, OnEnableSearchChanged));
+
+    public static bool GetEnableSearch(DependencyObject d)
+    {
+        return (bool)d.GetValue(EnableSearchProperty);
+    }
+
+    public static void SetEnableSearch(DependencyObject d, bool value)
+    {
+        d.SetValue(EnableSearchProperty, value);
+    }
+
+    private static readonly ConditionalWeakTable<TextEditor, SearchPanel> _searchPanels = new();
+
+    private static void OnEnableSearchChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is TextEditor editor)
+        {
+            if ((bool)e.NewValue)
+            {
+                if (!_searchPanels.TryGetValue(editor, out _))
+                {
+                    var panel = SearchPanel.Install(editor.TextArea);
+                    _searchPanels.Add(editor, panel);
+                }
+            }
+            else if (_searchPanels.TryGetValue(editor, out var panel))
+            {
+                panel.Uninstall();
+                _searchPanels.Remove(editor);
+            }
         }
     }
 
