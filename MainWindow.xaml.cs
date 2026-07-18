@@ -221,6 +221,85 @@ public partial class MainWindow : Window
         editor.Focus();
     }
 
+    // ===== Formatted / Minified ペインの折りたたみ =====
+    // GridSplitterがColumnDefinition.Widthを直接書き換えるため、
+    // バインディングではなくコードビハインドで幅を退避/復元する。
+
+    private const double PaneMinWidth = 150;
+    private const double SpacerWidth = 15;
+
+    private bool _isFormattedCollapsed;
+    private bool _isMinifiedCollapsed;
+    private GridLength _savedFormattedWidth = new(1, GridUnitType.Star);
+    private GridLength _savedMinifiedWidth = new(1, GridUnitType.Star);
+
+    private void OnCollapseFormattedClick(object sender, RoutedEventArgs e)
+    {
+        _savedFormattedWidth = FormattedCol.Width;
+        _isFormattedCollapsed = true;
+        UpdatePaneLayout();
+    }
+
+    private void OnExpandFormattedClick(object sender, RoutedEventArgs e)
+    {
+        _isFormattedCollapsed = false;
+        UpdatePaneLayout();
+    }
+
+    private void OnCollapseMinifiedClick(object sender, RoutedEventArgs e)
+    {
+        _savedMinifiedWidth = MinifiedCol.Width;
+        _isMinifiedCollapsed = true;
+        UpdatePaneLayout();
+    }
+
+    private void OnExpandMinifiedClick(object sender, RoutedEventArgs e)
+    {
+        _isMinifiedCollapsed = false;
+        UpdatePaneLayout();
+    }
+
+    /// <summary>
+    /// 折りたたみ状態に応じて列幅・可視性をまとめて更新します。
+    /// 折りたたまれたペインに隣接するGridSplitterは誤動作を防ぐため非表示にします。
+    /// </summary>
+    private void UpdatePaneLayout()
+    {
+        ApplyPaneState(_isFormattedCollapsed, FormattedCol, FormattedSpacerCol, _savedFormattedWidth,
+                       FormattedHeader, FormattedCard, FormattedRestoreStrip);
+        ApplyPaneState(_isMinifiedCollapsed, MinifiedCol, MinifiedSpacerCol, _savedMinifiedWidth,
+                       MinifiedHeader, MinifiedCard, MinifiedRestoreStrip);
+
+        // FormattedSplitterはInput/Formatted間、MinifiedSplitterはFormatted/Minified間を担当。
+        // Formatted折りたたみ中はどちらも対象列がAuto幅になるため両方無効化する。
+        FormattedSplitter.Visibility = _isFormattedCollapsed ? Visibility.Collapsed : Visibility.Visible;
+        MinifiedSplitter.Visibility = (_isFormattedCollapsed || _isMinifiedCollapsed)
+            ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private static void ApplyPaneState(bool collapsed, ColumnDefinition col, ColumnDefinition spacerCol,
+        GridLength savedWidth, UIElement header, UIElement card, UIElement restoreStrip)
+    {
+        if (collapsed)
+        {
+            col.MinWidth = 0;
+            col.Width = GridLength.Auto;
+            spacerCol.Width = new GridLength(0);
+            header.Visibility = Visibility.Collapsed;
+            card.Visibility = Visibility.Collapsed;
+            restoreStrip.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            col.MinWidth = PaneMinWidth;
+            col.Width = savedWidth;
+            spacerCol.Width = new GridLength(SpacerWidth);
+            header.Visibility = Visibility.Visible;
+            card.Visibility = Visibility.Visible;
+            restoreStrip.Visibility = Visibility.Collapsed;
+        }
+    }
+
     private void OnPreviewDragOver(object sender, DragEventArgs e)
     {
         if (e.Data.GetDataPresent(DataFormats.FileDrop))

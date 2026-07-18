@@ -5,41 +5,41 @@
     <!-- PREMIUM MODERN THEME PALETTE -->
     <!-- ========================================================================= -->
 
-    <!-- Base Colors -->
-    <Color x:Key="WindowBaseColor">#FDFBFF</Color>
-    <Color x:Key="WindowGlassColor">#F3E5F5</Color> <!-- For acrylic effect fallback -->
-    
+    <!-- Base Colors (アプリアイコンのネイビー×シアンに合わせたパレット) -->
+    <Color x:Key="WindowBaseColor">#FAFCFF</Color>
+    <Color x:Key="WindowGlassColor">#E0F2FE</Color> <!-- For acrylic effect fallback -->
+
     <!-- Gradients -->
     <LinearGradientBrush x:Key="WindowBackgroundBrush" StartPoint="0,0" EndPoint="1,1">
         <GradientStop Color="#FFFFFF" Offset="0"/>
-        <GradientStop Color="#F8F0FA" Offset="1"/>
+        <GradientStop Color="#EFF6FC" Offset="1"/>
     </LinearGradientBrush>
 
     <!-- Text Colors -->
     <SolidColorBrush x:Key="ForegroundBrush" Color="#2D2D2D"/>
     <SolidColorBrush x:Key="MutedForegroundBrush" Color="#6E6E6E"/>
-    <SolidColorBrush x:Key="HeadingForegroundBrush" Color="#1A1A1A"/>
+    <SolidColorBrush x:Key="HeadingForegroundBrush" Color="#0F172A"/>
 
-    <!-- Accent Colors (Vibrant Violet/Pink Gradient) -->
+    <!-- Accent Colors (Sky → Blue Gradient) -->
     <LinearGradientBrush x:Key="AccentGradientBrush" StartPoint="0,0.5" EndPoint="1,0.5">
-        <GradientStop Color="#D500F9" Offset="0"/>
-        <GradientStop Color="#651FFF" Offset="1"/>
+        <GradientStop Color="#0EA5E9" Offset="0"/>
+        <GradientStop Color="#2563EB" Offset="1"/>
     </LinearGradientBrush>
-    
+
     <!-- Accent Hover -->
     <LinearGradientBrush x:Key="AccentHoverGradientBrush" StartPoint="0,0.5" EndPoint="1,0.5">
-        <GradientStop Color="#E040FB" Offset="0"/>
-        <GradientStop Color="#7C4DFF" Offset="1"/>
+        <GradientStop Color="#38BDF8" Offset="0"/>
+        <GradientStop Color="#3B82F6" Offset="1"/>
     </LinearGradientBrush>
 
     <!-- Accent Pressed -->
     <LinearGradientBrush x:Key="AccentPressedGradientBrush" StartPoint="0,0.5" EndPoint="1,0.5">
-        <GradientStop Color="#AA00FF" Offset="0"/>
-        <GradientStop Color="#6200EA" Offset="1"/>
+        <GradientStop Color="#0284C7" Offset="0"/>
+        <GradientStop Color="#1D4ED8" Offset="1"/>
     </LinearGradientBrush>
 
-    <SolidColorBrush x:Key="AccentSolidBrush" Color="#D500F9"/>
-    <SolidColorBrush x:Key="PrimaryBrush" Color="#D500F9"/>
+    <SolidColorBrush x:Key="AccentSolidBrush" Color="#0EA5E9"/>
+    <SolidColorBrush x:Key="PrimaryBrush" Color="#0284C7"/>
 
     <!-- Borders & Dividers -->
     <SolidColorBrush x:Key="BorderBrush" Color="#E5E5E5"/>
@@ -68,6 +68,12 @@
     <Geometry x:Key="Icon.Minimize">M20,14H4V10H20</Geometry>
     <Geometry x:Key="Icon.Logo">M12,2C6.47,2 2,6.47 2,12C2,17.53 6.47,22 12,22C17.53,22 22,17.53 22,12C22,6.47 17.53,2 12,2M12,4A8,8 0 0,1 20,12C20,16.41 16.41,20 12,20C7.59,20 4,16.41 4,12A8,8 0 0,1 12,4M8.5,8L10.5,14L12.5,8H14.5L11.5,17H10.5L7.5,8H8.5M16.5,8H15.5L13.5,14L15.5,14L16,12.5H17L17.5,14H19.5L17.5,8H16.5M16.5,9.5L16.8,11H16.2L16.5,9.5Z</Geometry>
     <Geometry x:Key="Icon.Error">M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M13,17H11V15H13V17M13,13H11V7H13V13Z</Geometry>
+    <Geometry x:Key="Icon.FolderOpen">M19,20H4C2.89,20 2,19.1 2,18V6C2,4.89 2.89,4 4,4H10L12,6H19A2,2 0 0,1 21,8H21L4,8V18L6.14,10H23.21L20.93,18.5C20.7,19.37 19.92,20 19,20Z</Geometry>
+    <Geometry x:Key="Icon.Save">M15,9H5V5H15M12,19A3,3 0 0,1 9,16A3,3 0 0,1 12,13A3,3 0 0,1 15,16A3,3 0 0,1 12,19M17,3H5C3.89,3 3,3.9 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V7L17,3Z</Geometry>
+    <Geometry x:Key="Icon.Records">M3,3H21V7H3V3M4,8H20V21H4V8M9.5,11A0.5,0.5 0 0,0 9,11.5V13H15V11.5A0.5,0.5 0 0,0 14.5,11H9.5Z</Geometry>
+    <Geometry x:Key="Icon.Pin">M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z</Geometry>
+    <Geometry x:Key="Icon.ChevronDoubleRight">M5.59,7.41L7,6L13,12L7,18L5.59,16.59L10.17,12L5.59,7.41M11.59,7.41L13,6L19,12L13,18L11.59,16.59L16.17,12L11.59,7.41Z</Geometry>
+    <Geometry x:Key="Icon.ChevronDoubleLeft">M18.41,7.41L17,6L11,12L17,18L18.41,16.59L13.83,12L18.41,7.41M12.41,7.41L11,6L5,12L11,18L12.41,16.59L7.83,12L12.41,7.41Z</Geometry>
 
     <!-- ========================================================================= -->
     <!-- EFFECTS -->
@@ -150,7 +156,7 @@
                                 CornerRadius="8">
                             <!-- Shadow Effect -->
                             <Border.Effect>
-                                <DropShadowEffect BlurRadius="10" Direction="270" ShadowDepth="2" Opacity="0.3" Color="#D500F9"/>
+                                <DropShadowEffect BlurRadius="10" Direction="270" ShadowDepth="2" Opacity="0.3" Color="#0EA5E9"/>
                             </Border.Effect>
                         </Border>
                         
@@ -273,7 +279,7 @@
                              <Setter TargetName="border" Property="BorderThickness" Value="2"/>
                              <Setter TargetName="border" Property="Effect">
                                  <Setter.Value>
-                                     <DropShadowEffect BlurRadius="5" ShadowDepth="0" Color="#D500F9" Opacity="0.4"/>
+                                     <DropShadowEffect BlurRadius="5" ShadowDepth="0" Color="#0EA5E9" Opacity="0.4"/>
                                  </Setter.Value>
                              </Setter>
                         </Trigger>
@@ -351,12 +357,23 @@
 
                                     <!-- App Icon & Title -->
                                     <StackPanel Orientation="Horizontal" Margin="16,0" VerticalAlignment="Center" Grid.Column="0">
-                                        <Path Data="{StaticResource Icon.Logo}" Fill="{StaticResource AccentGradientBrush}" Width="16" Height="16" Stretch="Uniform" Margin="0,0,10,0"/>
+                                        <Border Width="18" Height="18" CornerRadius="4" Background="#0F172A" Margin="0,0,10,0">
+                                            <Viewbox Stretch="Uniform">
+                                                <Canvas Width="128" Height="128">
+                                                    <Path Data="M 46 22 C 35 22 30.5 27.5 30.5 37 L 30.5 50 C 30.5 58 27 62.6 20 64 C 27 65.4 30.5 70 30.5 78 L 30.5 91 C 30.5 100.5 35 106 46 106"
+                                                          Stroke="#38BDF8" StrokeThickness="15" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                    <Line X1="58" Y1="40" X2="78" Y2="40" Stroke="#F1F5F9" StrokeThickness="16" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                                    <Line X1="68" Y1="64" X2="98" Y2="64" Stroke="#F1F5F9" StrokeThickness="16" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                                    <Line X1="58" Y1="88" X2="86" Y2="88" Stroke="#F1F5F9" StrokeThickness="16" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                                    <Ellipse Canvas.Left="84.5" Canvas.Top="30.5" Width="19" Height="19" Fill="#FACC15"/>
+                                                </Canvas>
+                                            </Viewbox>
+                                        </Border>
                                         <TextBlock Text="{TemplateBinding Title}" FontWeight="SemiBold" FontSize="14">
                                             <TextBlock.Foreground>
                                                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                                    <GradientStop Color="#4A148C" Offset="0"/>
-                                                    <GradientStop Color="#880E4F" Offset="1"/>
+                                                    <GradientStop Color="#0F172A" Offset="0"/>
+                                                    <GradientStop Color="#0369A1" Offset="1"/>
                                                 </LinearGradientBrush>
                                             </TextBlock.Foreground>
                                         </TextBlock>
