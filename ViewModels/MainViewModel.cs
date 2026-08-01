@@ -1,14 +1,12 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using System.IO;
-using System.Text;
 using System.Text.Json;
 using JsonEditor.Models;
 using System.Collections.ObjectModel;
 using System.Text.Json.Nodes;
-using System.Text.Encodings.Web;
-using System.Text.Unicode;
 using System.Threading.Tasks;
+using JsonEditor.Helpers;
 using JsonEditor.Services;
 
 namespace JsonEditor.ViewModels;
@@ -174,7 +172,16 @@ public partial class MainViewModel : ObservableObject
     private readonly SemaphoreSlim _nodeLock = new(1, 1);
 
     /// <summary>
-    /// 最後に正常パースできたJSONノードです（無変異で保持）。
+    /// 最後に正常パースできたJSON文字列です。
+    /// 置換ルールが無い間はこの文字列から直接ストリーミングで最小化するため、DOMは構築しません。
+    /// </summary>
+    private string? _lastValidJson;
+
+    /// <summary>
+    /// 置換ルール適用用のJSONノードです（無変異で保持）。
+    /// <b>置換ルールが1つでも有効なときにのみ</b> 遅延構築されます。
+    /// JsonNodeは要素ごとにヒープオブジェクトを作る重いDOMのため、
+    /// ルールが空の間（＝大半の時間）は一切作らないことでGC負荷を大幅に削減しています。
     /// ルール変更時はこのノードのクローンに置換を適用することで、再パースを回避します。
     /// </summary>
     private JsonNode? _cachedNode;
@@ -202,28 +209,19 @@ public partial class MainViewModel : ObservableObject
     /// </summary>
     private bool _isErrorDisplayArmed;
 
-    // オプションを再利用（パフォーマンス向上のため）
-    private static readonly JsonSerializerOptions _formatOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
-    };
-
-    private static readonly JsonSerializerOptions _minifyOptions = new()
-    {
-        WriteIndented = false,
-        Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
-    };
-
     public MainViewModel()
     {
         _storageService = new JsonStorageService();
         ReplacementRules.CollectionChanged += ReplacementRules_CollectionChanged;
         AddRule();
-        LoadSavedItems();
+        _ = LoadSavedItemsAsync();
+        _ = LoadPresetsAsync();
     }
 
-    private async void LoadSavedItems()
+    /// <summary>
+    /// 保存済みレコードの一覧を読み込みます（メタデータのみ。中身は遅延読み込み）。
+    /// </summary>
+    private async Task LoadSavedItemsAsync()
     {
         var items = await _storageService.LoadAsync();
         SavedItems.Clear();
@@ -259,12 +257,40 @@ public partial class MainViewModel : ObservableObject
             }
         }
 
+        MarkRulesDirty();
+        UpdateRuleHints();
         TriggerMinifyUpdate();
     }
 
     private void ReplacementRule_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        // 一致件数の書き戻し（MatchCount）や、そこから派生する Status / StatusText の通知で
+        // 再計算を始めると無限ループになるため、入力に相当するプロパティだけを見る。
+        if (e.PropertyName is not (nameof(ReplacementRule.Query)
+            or nameof(ReplacementRule.ReplacementValue)
+            or nameof(ReplacementRule.IsEnabled)))
+        {
+            return;
+        }
+
+        MarkRulesDirty();
+        UpdateRuleHints();
         TriggerMinifyUpdate();
+    }
+
+    /// <summary>
+    /// 入力補助（サンプル提示）の表示要否を更新します。
+    /// まだ1件も対象キーが書かれていないときだけ、例を出して迷わせないようにします。
+    /// </summary>
+    private void UpdateRuleHints()
+    {
+        ShowRuleSamples = !ReplacementRules.Any(r => !string.IsNullOrWhiteSpace(r.Query));
+
+        // 使用済みのキーを候補から外す（ルールが変わるたびに作り直す）
+        RebuildRuleSamples();
+
+        // 行数の増減だけでも「すべて消去」の可否は変わるため、ここで通知する
+        ClearRulesCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand]
@@ -279,6 +305,12 @@ public partial class MainViewModel : ObservableObject
         if (ReplacementRules.Contains(rule))
         {
             ReplacementRules.Remove(rule);
+        }
+
+        // 全部消えると追加ボタンを探す手間が生じるため、常に1行は残す
+        if (ReplacementRules.Count == 0)
+        {
+            ReplacementRules.Add(new ReplacementRule());
         }
     }
 
@@ -304,7 +336,11 @@ public partial class MainViewModel : ObservableObject
         DocumentStats = string.Empty;
         ErrorMessage = string.Empty;
         ParseStatus = "Empty";
+        _lastValidJson = null;
         _cachedNode = null;
+        EscapeSuggestionMessage = string.Empty;
+        ResetMatchCounts();
+        SetKeyCandidates(null);
         ClearErrorLocation();
     }
 
@@ -420,6 +456,8 @@ public partial class MainViewModel : ObservableObject
     private void CancelSave()
     {
         IsSaveOverlayVisible = false;
+        // 差分表示用に読み込んだ中身を抱えたままにしない
+        ExistingJsonContent = string.Empty;
     }
 
     [RelayCommand]
@@ -432,7 +470,8 @@ public partial class MainViewModel : ObservableObject
 
         if (existing != null)
         {
-            ExistingJsonContent = existing.Content;
+            // 差分表示のためにここで初めて中身を読み込む（一覧は名前だけ保持している）
+            ExistingJsonContent = await _storageService.LoadContentAsync(existing);
             IsOverwriteConfirmationVisible = true;
             return;
         }
@@ -454,15 +493,19 @@ public partial class MainViewModel : ObservableObject
     private void CancelOverwrite()
     {
         IsOverwriteConfirmationVisible = false;
+        // 差分表示用に読み込んだ中身を抱えたままにしない
+        ExistingJsonContent = string.Empty;
     }
 
     private async Task PerformSave(SavedJson item)
     {
-        item.Content = InputJson;
-        await _storageService.SaveAsync(item);
+        await _storageService.SaveAsync(item, InputJson);
 
         // Reload to ensure we have correct file path/ID and list state
-        LoadSavedItems();
+        await LoadSavedItemsAsync();
+
+        // 差分表示のために読み込んでいた中身はもう不要なので手放す
+        ExistingJsonContent = string.Empty;
 
         IsSaveOverlayVisible = false;
         IsOverwriteConfirmationVisible = false;
@@ -471,14 +514,19 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void LoadJson(SavedJson item)
+    private async Task LoadJson(SavedJson item)
     {
-        if (item != null)
-        {
-            // 一括投入は「入力途中」ではないため、構文エラーを即時表示する
-            _isErrorDisplayArmed = true;
-            InputJson = item.Content;
-        }
+        if (item == null) return;
+
+        // 一覧はメタデータのみ保持しているため、ここで中身を読み込む
+        var content = await _storageService.LoadContentAsync(item);
+
+        // 一覧に中身を抱えさせ続けないよう、読み込んだ内容はエディタへ渡して解放する
+        item.UnloadContent();
+
+        // 一括投入は「入力途中」ではないため、構文エラーを即時表示する
+        _isErrorDisplayArmed = true;
+        InputJson = content;
     }
 
     [RelayCommand]
@@ -605,30 +653,25 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// パース結果です。成功時はNode（ルートが"null"リテラルの場合はnull）を持ちます。
+    /// パース結果です。DOM（JsonNode）は構築しません。
     /// </summary>
     private sealed record ParseOutcome(
-        JsonNode? Node,
         string? Formatted,
+        JsonFormatter.WriteResult? Minified,
         string? Error,
         long? ErrorLine,
         long? ErrorColumn);
 
     /// <summary>
-    /// JSON文字列をパースし、必要に応じて整形文字列も生成します。
+    /// JSON文字列をパースし、整形文字列（と必要なら最小化文字列）を生成します。
+    /// JsonDocumentによるストリーミング処理のため、JsonNode DOMは作りません。
     /// </summary>
-    private static ParseOutcome TryParse(string json, bool produceFormatted)
+    private static ParseOutcome TryFormat(string json, bool alsoMinify)
     {
         try
         {
-            var node = JsonNode.Parse(json);
-
-            // ルート"null"リテラルの場合、JsonNode.Parseはnullを返す（有効なJSON）
-            string? formatted = produceFormatted
-                ? (node?.ToJsonString(_formatOptions) ?? "null")
-                : null;
-
-            return new ParseOutcome(node, formatted, null, null, null);
+            var (formatted, minified) = JsonFormatter.FormatAndMinify(json, alsoMinify);
+            return new ParseOutcome(formatted, minified, null, null, null);
         }
         catch (JsonException ex)
         {
@@ -639,31 +682,65 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// パース成功時の共通後処理です。キャッシュを更新し、Minify再計算をチェーンします。
+    /// 有効な置換ルール（クエリが空でないもの）が1つでもあるかどうか。
     /// </summary>
-    private void ApplyValidParse(JsonNode? node)
+    private bool HasActiveRules()
     {
-        _cachedNode = node;
-        ErrorMessage = string.Empty;
-        ParseStatus = "Valid";
-        ClearErrorLocation();
-
-        if (node == null)
+        foreach (var rule in ReplacementRules)
         {
-            // ルートが"null"リテラルの場合はMinify結果も自明
-            MinifiedJson = "null";
-            MinifiedSize = FormatByteSize(4);
+            if (rule.IsEnabled && !string.IsNullOrEmpty(rule.Query)) return true;
         }
-        else
+        return false;
+    }
+
+    /// <summary>
+    /// 置換結果の一致件数を各ルールへ書き戻します（UIスレッドから呼びます）。
+    /// 適用対象外だった行は「未計測」に戻し、古い件数が残らないようにします。
+    /// </summary>
+    private void ApplyMatchCounts(List<ReplacementRule> applied, int[] counts)
+    {
+        for (int i = 0; i < applied.Count && i < counts.Length; i++)
         {
-            TriggerMinifyUpdate();
+            applied[i].MatchCount = counts[i];
+        }
+
+        foreach (var rule in ReplacementRules)
+        {
+            if (!applied.Contains(rule)) rule.MatchCount = -1;
         }
     }
 
     /// <summary>
+    /// すべてのルールの一致件数を「未計測」に戻します。
+    /// 入力が空になったときに古い件数を残さないためのものです。
+    /// </summary>
+    private void ResetMatchCounts()
+    {
+        foreach (var rule in ReplacementRules)
+        {
+            rule.MatchCount = -1;
+        }
+    }
+
+    /// <summary>
+    /// パース成功時の共通後処理です。テキストを記録し、Minify再計算をチェーンします。
+    /// テキストが変わったのでDOMキャッシュは破棄します（必要になった時点で作り直します）。
+    /// </summary>
+    private void ApplyValidParse(string json)
+    {
+        _lastValidJson = json;
+        _cachedNode = null;
+        ErrorMessage = string.Empty;
+        ParseStatus = "Valid";
+        ClearErrorLocation();
+
+        TriggerMinifyUpdate();
+    }
+
+    /// <summary>
     /// 入力JSON変更時のパイプラインです。
-    /// 1回のパースでFormatted/統計を生成し、Minifyはキャッシュノードから再パースなしで計算します
-    /// （旧実装は入力→Format→Minifyで同じJSONを複数回パースしていた）。
+    /// 置換ルールが無い場合は1回のパースでFormatted/Minified/統計をすべて生成します。
+    /// ルールがある場合はMinifyのみ後段（TriggerMinifyUpdate）へ委ねます。
     /// </summary>
     private async void TriggerInputUpdate(string json)
     {
@@ -680,6 +757,7 @@ public partial class MainViewModel : ObservableObject
 
             if (string.IsNullOrWhiteSpace(json))
             {
+                _lastValidJson = null;
                 _cachedNode = null;
                 SetFormattedByCode(string.Empty);
                 MinifiedJson = string.Empty;
@@ -687,9 +765,15 @@ public partial class MainViewModel : ObservableObject
                 ErrorMessage = string.Empty;
                 ParseStatus = "Empty";
                 DocumentStats = string.Empty;
+                EscapeSuggestionMessage = string.Empty;
+                ResetMatchCounts();
+                SetKeyCandidates(null);
                 ClearErrorLocation();
                 return;
             }
+
+            // ルールが無ければ最小化も同じパースで済ませ、後段の再パースとデバウンス待ちを省く
+            bool alsoMinify = !HasActiveRules();
 
             // 重い解析処理をバックグラウンド実行
             var result = await Task.Run(() =>
@@ -702,12 +786,26 @@ public partial class MainViewModel : ObservableObject
                 }
                 var stats = $"{json.Length:N0} chars, {lineCount:N0} lines";
 
-                return (Parse: TryParse(json, produceFormatted: true), Stats: stats);
+                // エスケープされたJSONの検出も、UIスレッドを止めないようここで済ませる
+                var parse = TryFormat(json, alsoMinify);
+                var escapeKind = DetectEscapeKind(json, parse.Error == null);
+
+                // 置換ルールの候補キーも同じバックグラウンド処理でまとめて拾う。
+                // 表示は8件までだが、使用済みを除いても候補が尽きないよう多めに抽出する。
+                var samples = parse.Error == null
+                    ? JsonKeySuggester.Suggest(json, 12)
+                    : null;
+
+                return (Parse: parse, Stats: stats, EscapeHint: escapeKind, Samples: samples);
             }, token);
 
             if (token.IsCancellationRequested) return;
 
             DocumentStats = result.Stats;
+            ApplyEscapeDetection(json, result.EscapeHint);
+
+            // パースに失敗した場合は前回の候補を残す（打鍵の途中で候補が消えないように）
+            if (result.Samples != null) SetKeyCandidates(result.Samples);
 
             if (result.Parse.Error != null)
             {
@@ -717,7 +815,23 @@ public partial class MainViewModel : ObservableObject
             else
             {
                 SetFormattedByCode(result.Parse.Formatted!);
-                ApplyValidParse(result.Parse.Node);
+
+                if (result.Parse.Minified is { } minified)
+                {
+                    // 同一パースで得た最小化結果をそのまま反映する
+                    _lastValidJson = json;
+                    _cachedNode = null;
+                    ErrorMessage = string.Empty;
+                    ParseStatus = "Valid";
+                    ClearErrorLocation();
+
+                    MinifiedJson = minified.Text;
+                    MinifiedSize = FormatByteSize(minified.Utf8ByteCount);
+                }
+                else
+                {
+                    ApplyValidParse(json);
+                }
             }
         }
         catch (TaskCanceledException)
@@ -749,6 +863,7 @@ public partial class MainViewModel : ObservableObject
 
             if (string.IsNullOrWhiteSpace(json))
             {
+                _lastValidJson = null;
                 _cachedNode = null;
                 MinifiedJson = string.Empty;
                 MinifiedSize = string.Empty;
@@ -757,17 +872,30 @@ public partial class MainViewModel : ObservableObject
                 return;
             }
 
-            var result = await Task.Run(() => TryParse(json, produceFormatted: false), token);
+            // ここでは妥当性の確認だけでよい（整形文字列もDOMも不要）
+            var error = await Task.Run<ParseOutcome?>(() =>
+            {
+                try
+                {
+                    JsonFormatter.Validate(json);
+                    return null;
+                }
+                catch (JsonException ex)
+                {
+                    return new ParseOutcome(null, null, $"Error: {ex.Message}",
+                        ex.LineNumber + 1, ex.BytePositionInLine + 1);
+                }
+            }, token);
 
             if (token.IsCancellationRequested) return;
 
-            if (result.Error != null)
+            if (error is { } e)
             {
-                ReportParseError(EditorTarget.Formatted, result.Error, result.ErrorLine, result.ErrorColumn);
+                ReportParseError(EditorTarget.Formatted, e.Error!, e.ErrorLine, e.ErrorColumn);
             }
             else
             {
-                ApplyValidParse(result.Node);
+                ApplyValidParse(json);
             }
         }
         catch (TaskCanceledException)
@@ -783,8 +911,12 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>
     /// Minify再計算です（パース成功後のチェーン、および置換ルール変更時に呼ばれる）。
-    /// キャッシュ済みノードを使うため再パースは発生しません。
-    /// 置換ルールがある場合のみクローンに適用し、キャッシュノードは常に無変異を保ちます。
+    ///
+    /// 置換ルールが無い場合は JsonDocument によるストリーミング最小化を行い、
+    /// JsonNode DOM もそのDeepCloneも一切作りません。
+    /// ルールがある場合のみDOMを遅延構築してキャッシュし、
+    /// 以降のルール編集では再パースせずクローンへの適用だけで済ませます。
+    /// キャッシュノードは常に無変異を保ちます。
     /// </summary>
     private async void TriggerMinifyUpdate()
     {
@@ -799,17 +931,33 @@ public partial class MainViewModel : ObservableObject
             if (token.IsCancellationRequested) return;
 
             // デバウンス後に最新の状態を読む（進行中のパースパイプラインの結果を反映しやすくするため）
-            var node = _cachedNode;
-            if (node == null)
+            var json = _lastValidJson;
+            if (json == null)
             {
-                // 有効なパース結果が無い（未入力・エラー中・ルートnull）ため何もしない
+                // 有効なパース結果が無い（未入力・エラー中）ため何もしない
                 return;
             }
 
-            // 空クエリのルール（未入力のプレースホルダ行）は除外し、不要なクローン/走査を避ける
+            // 空クエリ・無効化された行は除外し、不要なクローン/走査を避ける
             var rulesSnapshot = ReplacementRules
-                .Where(r => !string.IsNullOrEmpty(r.Query))
+                .Where(r => r.IsEnabled && !string.IsNullOrEmpty(r.Query))
                 .ToList();
+
+            if (rulesSnapshot.Count == 0)
+            {
+                // DOM不要。ストリーミングで最小化し、保持していたDOMも解放する。
+                var plain = await Task.Run(() => JsonFormatter.Minify(json), token);
+
+                if (token.IsCancellationRequested) return;
+
+                _cachedNode = null;
+                MinifiedJson = plain.Text;
+                MinifiedSize = FormatByteSize(plain.Utf8ByteCount);
+
+                // 適用対象が無いので、表示中の件数バッジも消す
+                ApplyMatchCounts(rulesSnapshot, []);
+                return;
+            }
 
             // キャッシュノードへの並行アクセスを直列化する。
             // JsonNodeは遅延マテリアライズのためスレッドセーフではなく、
@@ -817,24 +965,32 @@ public partial class MainViewModel : ObservableObject
             await _nodeLock.WaitAsync(token);
             try
             {
+                var cached = _cachedNode;
+
                 var result = await Task.Run(() =>
                 {
-                    var target = node;
-                    if (rulesSnapshot.Count > 0)
+                    // ルールが有効になった時点で初めてDOMを構築する
+                    var source = cached ?? JsonNode.Parse(json);
+
+                    JsonNode? target = source;
+                    int[] counts = [];
+                    if (source != null)
                     {
-                        target = node.DeepClone();
-                        Helpers.JsonReplacer.ApplyReplacements(target, rulesSnapshot);
+                        target = source.DeepClone();
+                        counts = JsonReplacer.ApplyReplacements(target, rulesSnapshot);
                     }
 
-                    var minified = target.ToJsonString(_minifyOptions);
-                    var bytes = Encoding.UTF8.GetByteCount(minified);
-                    return (Minified: minified, Size: FormatByteSize(bytes));
+                    return (Source: source, Written: JsonFormatter.MinifyNode(target, json.Length), Counts: counts);
                 }, token);
 
                 if (token.IsCancellationRequested) return;
 
-                MinifiedJson = result.Minified;
-                MinifiedSize = result.Size;
+                _cachedNode = result.Source;
+                MinifiedJson = result.Written.Text;
+                MinifiedSize = FormatByteSize(result.Written.Utf8ByteCount);
+
+                // ルールごとの一致件数はUIスレッドで書き戻す（ObservableObjectのため）
+                ApplyMatchCounts(rulesSnapshot, result.Counts);
             }
             finally
             {

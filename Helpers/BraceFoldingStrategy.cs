@@ -7,6 +7,15 @@ namespace JsonEditor.Helpers;
 
 /// <summary>
 /// ブレース（括弧）に基づいてドキュメントの折り畳み（フォールディング）を生成するクラスです。
+///
+/// 旧実装は <c>document.GetCharAt(i)</c> を全文字数ぶん呼び出していました。
+/// AvalonEditのドキュメントはrope（木構造）のため1文字取得ごとにノード走査が入り、
+/// 5MBのJSONでは数百msかかります。しかもこれをUIスレッド上で同期実行しており、
+/// エディタ3枚ぶんが連続で走るため入力停止から500ms後に確実にフリーズしていました。
+///
+/// 現在はスキャン対象をプレーンな文字列（スナップショット）に変え、
+/// バックグラウンドスレッドで計算できるようにしています（<see cref="CreateFoldings(string)"/>）。
+/// UIスレッドが行うのは結果リストの適用だけです。
 /// </summary>
 public class BraceFoldingStrategy
 {
@@ -21,43 +30,54 @@ public class BraceFoldingStrategy
     public char ClosingBrace { get; set; } = '}';
 
     /// <summary>
-    /// 折り畳み情報を更新します。
+    /// 折り畳み情報を更新します（同期版）。
+    /// ドキュメントが小さい初期化時のみ使用してください。
+    /// 大きなテキストでは <see cref="CreateFoldings(string)"/> をバックグラウンドで呼び、
+    /// <see cref="ApplyFoldings"/> でUIスレッドへ適用してください。
     /// </summary>
     public void UpdateFoldings(FoldingManager manager, TextDocument document)
     {
-        IEnumerable<NewFolding> newFoldings = CreateNewFoldings(document, out int firstErrorOffset);
-        manager.UpdateFoldings(newFoldings, firstErrorOffset);
+        ApplyFoldings(manager, CreateFoldings(document.Text));
     }
 
     /// <summary>
-    /// 新しい折り畳み情報を作成します。
+    /// 計算済みの折り畳み情報をFoldingManagerへ適用します。UIスレッドで呼び出してください。
     /// </summary>
-    public IEnumerable<NewFolding> CreateNewFoldings(TextDocument document, out int firstErrorOffset)
+    public static void ApplyFoldings(FoldingManager manager, List<NewFolding> foldings)
     {
-        firstErrorOffset = -1;
-        return CreateNewFoldings(document);
+        manager.UpdateFoldings(foldings, -1);
     }
 
     /// <summary>
-    /// 新しい折り畳み情報を作成します。
+    /// テキストから折り畳み情報を生成します。
+    /// ドキュメントに触れない純粋な処理のため、バックグラウンドスレッドから安全に呼べます。
+    ///
+    /// 複数行にまたがるブロックのみを対象とします。
+    /// 1行に収まるブロックを折り畳んでも意味がなく、
+    /// 最小化JSON（全体が1行）では要素数ぶんの折り畳みが生成されて
+    /// FoldingManagerが破綻するためです。
     /// </summary>
-    public IEnumerable<NewFolding> CreateNewFoldings(TextDocument document)
+    public static List<NewFolding> CreateFoldings(string text)
     {
-        List<NewFolding> newFoldings = [];
+        var newFoldings = new List<NewFolding>();
+        if (string.IsNullOrEmpty(text)) return newFoldings;
 
-        Stack<int> startOffsets = [];
-        
-        // シンプルなブレース検索
-        // NOTE: これは非常に基本的な実装であり、文字列内のブレースなどで誤判定する可能性があります。
-        // 堅牢なJSON実装にするには適切なトークナイザが必要ですが、
-        // ここでは文字列をスキップする簡易的なスキャンを実装します。
-        
+        ReadOnlySpan<char> span = text;
+
+        // 開き括弧の (オフセット, その時点での改行数)
+        var startOffsets = new Stack<(int Offset, int NewlineCount)>();
+
+        int newlineCount = 0;
         bool inString = false;
         bool inEscape = false;
 
-        for (int i = 0; i < document.TextLength; i++)
+        for (int i = 0; i < span.Length; i++)
         {
-            char c = document.GetCharAt(i);
+            char c = span[i];
+
+            // JSONの文字列リテラル内に生の改行は現れない（\n エスケープになる）が、
+            // 不正な入力でも行数がずれないよう、文字列内外を問わず数える。
+            if (c == '\n') newlineCount++;
 
             if (inString)
             {
@@ -84,36 +104,46 @@ public class BraceFoldingStrategy
 
             if (c == '{' || c == '[')
             {
-                startOffsets.Push(i);
+                startOffsets.Push((i, newlineCount));
             }
             else if (c == '}' || c == ']')
             {
                 if (startOffsets.Count > 0)
                 {
-                    int start = startOffsets.Pop();
-                    // マッチタイプチェックについて:
-                    // 本来は '{' に対して '}'、'[' に対して ']' であるかを確認すべきだが、
-                    // ここでは単一スタックを使用しており、JSON構造が概ね正しいと仮定する。
-                    
-                    // 複数行にまたがる場合のみ折り畳むなどの制御も可能だが、
-                    // 現状はすべて折り畳み対象とする。
-                    
-                    if (start < document.TextLength && i < document.TextLength)
+                    var (start, startNewlineCount) = startOffsets.Pop();
+
+                    // 開き括弧と閉じ括弧の種類が対応しているかを確認する
+                    char startChar = span[start];
+                    bool match = (startChar == '{' && c == '}') || (startChar == '[' && c == ']');
+
+                    // 複数行にまたがる場合のみ折り畳み対象とする
+                    if (match && newlineCount > startNewlineCount)
                     {
-                        // 厳密なチェック用に入力文字を取得
-                        char startChar = document.GetCharAt(start);
-                        bool match = (startChar == '{' && c == '}') || (startChar == '[' && c == ']');
-                        
-                        if (match)
-                        {
-                            newFoldings.Add(new NewFolding(start, i + 1));
-                        }
+                        newFoldings.Add(new NewFolding(start, i + 1));
                     }
                 }
             }
         }
 
-        newFoldings.Sort((a, b) => a.StartOffset.CompareTo(b.StartOffset));
+        // 閉じ括弧の出現順（内側が先）で積まれるため、開始オフセット順に並べ直す
+        newFoldings.Sort(static (a, b) => a.StartOffset.CompareTo(b.StartOffset));
         return newFoldings;
+    }
+
+    /// <summary>
+    /// 新しい折り畳み情報を作成します。
+    /// </summary>
+    public IEnumerable<NewFolding> CreateNewFoldings(TextDocument document, out int firstErrorOffset)
+    {
+        firstErrorOffset = -1;
+        return CreateNewFoldings(document);
+    }
+
+    /// <summary>
+    /// 新しい折り畳み情報を作成します。
+    /// </summary>
+    public IEnumerable<NewFolding> CreateNewFoldings(TextDocument document)
+    {
+        return CreateFoldings(document.Text);
     }
 }

@@ -12,7 +12,7 @@
         Style="{StaticResource ModernWindowStyle}"
         Topmost="{Binding IsTopmost}"
         AllowDrop="True"
-        Padding="15">
+        Padding="0">
 
     <Window.InputBindings>
         <KeyBinding Modifiers="Ctrl+Shift" Key="C" Command="{Binding CopyMinifiedCommand}"/>
@@ -20,10 +20,98 @@
         <KeyBinding Modifiers="Ctrl" Key="S" Command="{Binding ShowSaveOverlayCommand}"/>
         <KeyBinding Modifiers="Ctrl" Key="O" Command="{Binding OpenFileCommand}"/>
         <KeyBinding Modifiers="Ctrl+Shift" Key="S" Command="{Binding SaveFileCommand}"/>
+        <KeyBinding Modifiers="Ctrl" Key="U" Command="{Binding UnescapeInputCommand}"/>
+        <KeyBinding Modifiers="Ctrl+Shift" Key="E" Command="{Binding CopyAsEscapedCommand}"/>
     </Window.InputBindings>
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
+
+        <!-- 上書き確認ダイアログの差分ビュー。
+             NOTE: 以前は Visibility="Collapsed" で常時ツリーに存在していたため、
+             非表示のままエディタが InputJson にバインドされ続け、
+             打鍵ごとに「隠しエディタのドキュメント全置換 + 全文トークン解析 + 全文LCS差分」
+             が走っていた。DataTemplate にして、実際に表示される時点で初めて生成する。 -->
+        <DataTemplate x:Key="OverwriteDiffTemplate">
+            <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Header -->
+            <StackPanel Grid.Row="0" Margin="0,0,0,15">
+                <TextBlock Text="Overwrite Warning" FontSize="18" FontWeight="Bold" Foreground="{StaticResource ErrorBrush}"/>
+                <TextBlock Text="A record with this name already exists. Please review the changes below." Foreground="{StaticResource MutedForegroundBrush}" Margin="0,5,0,0"/>
+            </StackPanel>
+
+            <!-- Diff View -->
+            <Grid Grid.Row="1" Margin="0,0,0,20">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="20"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Current (Saved) -->
+                <Grid Grid.Column="0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Current (Saved)" FontWeight="SemiBold" Foreground="{StaticResource MutedForegroundBrush}" Margin="0,0,0,5"/>
+                    <Border Grid.Row="1" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4" Background="#FAFAFA">
+                        <avalonEdit:TextEditor
+                            helpers:TextEditorBehavior.TextBinding="{Binding ExistingJsonContent, Mode=OneWay}"
+                            helpers:TextEditorBehavior.DiffMode="Old"
+                            helpers:TextEditorBehavior.CompareText="{Binding InputJson}"
+                            ShowLineNumbers="True"
+                            SyntaxHighlighting="Json"
+                            FontFamily="{StaticResource CodeFont}"
+                            FontSize="12"
+                            helpers:TextEditorBehavior.LongLineThreshold="20000"
+                            IsReadOnly="True"
+                            Background="Transparent"
+                            Padding="5"/>
+                    </Border>
+                </Grid>
+
+                <!-- Divier -->
+                <Path Grid.Column="1" Data="M0,0 L0,10" Stretch="Fill" Stroke="{StaticResource BorderBrush}" StrokeThickness="1" StrokeDashArray="2 2" HorizontalAlignment="Center" Margin="0,20"/>
+
+                <!-- New (Input) -->
+                <Grid Grid.Column="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="New (Input)" FontWeight="SemiBold" Foreground="{StaticResource SuccessBrush}" Margin="0,0,0,5"/>
+                    <Border Grid.Row="1" BorderBrush="{StaticResource SuccessBrush}" BorderThickness="1" CornerRadius="4" Background="#F0FDF4">
+                        <avalonEdit:TextEditor
+                            helpers:TextEditorBehavior.TextBinding="{Binding InputJson, Mode=OneWay}"
+                            helpers:TextEditorBehavior.DiffMode="New"
+                            helpers:TextEditorBehavior.CompareText="{Binding ExistingJsonContent}"
+                            ShowLineNumbers="True"
+                            SyntaxHighlighting="Json"
+                            FontFamily="{StaticResource CodeFont}"
+                            FontSize="12"
+                            helpers:TextEditorBehavior.LongLineThreshold="20000"
+                            IsReadOnly="True"
+                            Background="Transparent"
+                            Padding="5"/>
+                    </Border>
+                </Grid>
+            </Grid>
+
+            <!-- Footer Actions -->
+            <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
+                 <Button Content="Cancel" Command="{Binding CancelOverwriteCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0" Width="100"/>
+                 <Button Content="Overwrite" Command="{Binding ExecuteOverwriteCommand}" Style="{StaticResource PrimaryButtonStyle}" Background="{StaticResource ErrorBrush}" Width="120" ToolTip="保存済みのRecordをこの内容で上書きします（元に戻せません）"/>
+            </StackPanel>
+        </Grid>
+        </DataTemplate>
+
 
         <!-- Editor Card Style
              NOTE: 影(Effect)はこのBorderに直接設定しない。
@@ -90,6 +178,149 @@
 
     <Grid>
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/> <!-- メニューバー -->
+            <RowDefinition Height="*"/>    <!-- 本体 -->
+        </Grid.RowDefinitions>
+
+        <!-- アプリ共通のメニューバー。
+             ペイン見出しに散らばっていた Records / Tools を、一般的なアプリと同じ位置へ集約している。
+             よく使う開く・貼り付け・クリアはペイン側にも残し、こちらは網羅的な一覧として持つ。 -->
+        <Border Grid.Row="0" Background="#FBFCFD" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1">
+            <Menu Background="Transparent" Padding="8,2" FontSize="12">
+                <MenuItem Header="ファイル" Padding="10,5">
+                    <MenuItem Header="開く…"
+                              Command="{Binding OpenFileCommand}"
+                              InputGestureText="Ctrl+O"
+                              ToolTip="PC上の .json ファイルを開きます。ウィンドウへのドラッグ＆ドロップでも読み込めます">
+                        <MenuItem.Icon>
+                            <Path Data="{StaticResource Icon.FolderOpen}" Fill="{StaticResource MutedForegroundBrush}" Width="14" Height="14" Stretch="Uniform"/>
+                        </MenuItem.Icon>
+                    </MenuItem>
+                    <MenuItem Header="名前を付けて保存…"
+                              Command="{Binding SaveFileCommand}"
+                              InputGestureText="Ctrl+Shift+S"
+                              ToolTip="整形済みJSONを .json ファイルとしてPCに保存します">
+                        <MenuItem.Icon>
+                            <Path Data="{StaticResource Icon.Save}" Fill="{StaticResource MutedForegroundBrush}" Width="14" Height="14" Stretch="Uniform"/>
+                        </MenuItem.Icon>
+                    </MenuItem>
+
+                    <Separator/>
+
+                    <!-- Record はこのアプリ内に保存されるスナップショット（PC上のファイルではない） -->
+                    <MenuItem Header="Record として保存…"
+                              Command="{Binding ShowSaveOverlayCommand}"
+                              InputGestureText="Ctrl+S"
+                              ToolTip="現在の Input JSON に名前を付けて、このアプリ内に保存します">
+                        <MenuItem.Icon>
+                            <Path Data="{StaticResource Icon.Records}" Fill="{StaticResource MutedForegroundBrush}" Width="14" Height="14" Stretch="Uniform"/>
+                        </MenuItem.Icon>
+                    </MenuItem>
+                    <MenuItem Header="Record を開く"
+                              ItemsSource="{Binding SavedItems}"
+                              Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}">
+                        <MenuItem.Style>
+                            <Style TargetType="MenuItem">
+                                <Style.Triggers>
+                                    <!-- 保存が無いときは開けても空になるだけなので無効化 -->
+                                    <DataTrigger Binding="{Binding SavedItems.Count}" Value="0">
+                                        <Setter Property="IsEnabled" Value="False"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </MenuItem.Style>
+                        <MenuItem.ItemContainerStyle>
+                            <Style TargetType="MenuItem">
+                                <!-- サブメニュー項目コンテナから見た親MenuItem（Record を開く）はLevel=1 -->
+                                <Setter Property="Command" Value="{Binding Tag.LoadJsonCommand, RelativeSource={RelativeSource AncestorType=MenuItem, AncestorLevel=1}}" />
+                                <Setter Property="CommandParameter" Value="{Binding}" />
+                            </Style>
+                        </MenuItem.ItemContainerStyle>
+                        <!-- 削除ボタンは項目ごとにインスタンス化する必要があるため ItemTemplate で持つ -->
+                        <MenuItem.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Width="220">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="{Binding Name}"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding Name}"/>
+                                    <Button Grid.Column="1"
+                                            Margin="12,0,0,0"
+                                            Width="24" Height="24"
+                                            Style="{StaticResource IconButtonStyle}"
+                                            Command="{Binding Tag.DeleteSavedJsonCommand, RelativeSource={RelativeSource AncestorType=MenuItem, AncestorLevel=2}}"
+                                            CommandParameter="{Binding}"
+                                            ToolTip="このRecordを削除">
+                                        <Path Data="{StaticResource Icon.Delete}" Fill="{StaticResource ErrorBrush}" Width="12" Height="12" Stretch="Uniform"/>
+                                    </Button>
+                                </Grid>
+                            </DataTemplate>
+                        </MenuItem.ItemTemplate>
+                    </MenuItem>
+                </MenuItem>
+
+                <MenuItem Header="編集" Padding="10,5">
+                    <MenuItem Header="クリップボードから貼り付け"
+                              Command="{Binding PasteToInputCommand}"
+                              InputGestureText="Ctrl+Shift+V">
+                        <MenuItem.Icon>
+                            <Path Data="{StaticResource Icon.Paste}" Fill="{StaticResource MutedForegroundBrush}" Width="14" Height="14" Stretch="Uniform"/>
+                        </MenuItem.Icon>
+                    </MenuItem>
+                    <MenuItem Header="入力をクリア"
+                              Command="{Binding ClearInputCommand}"
+                              ToolTip="入力・整形・Minified の内容をすべて消します（Ctrl+Z で元に戻せます）">
+                        <MenuItem.Icon>
+                            <Path Data="{StaticResource Icon.Delete}" Fill="{StaticResource MutedForegroundBrush}" Width="14" Height="14" Stretch="Uniform"/>
+                        </MenuItem.Icon>
+                    </MenuItem>
+
+                    <Separator/>
+
+                    <MenuItem Header="Minified をコピー"
+                              Command="{Binding CopyMinifiedCommand}"
+                              InputGestureText="Ctrl+Shift+C">
+                        <MenuItem.Icon>
+                            <Path Data="{StaticResource Icon.Copy}" Fill="{StaticResource MutedForegroundBrush}" Width="14" Height="14" Stretch="Uniform"/>
+                        </MenuItem.Icon>
+                    </MenuItem>
+                </MenuItem>
+
+                <MenuItem Header="ツール" Padding="10,5"
+                          ToolTip="ログやDBから取り出したエスケープ済みJSONを扱うためのツールです">
+                    <MenuItem Header="エスケープされたJSONを展開"
+                              Command="{Binding UnescapeInputCommand}"
+                              InputGestureText="Ctrl+U"
+                              ToolTip="&quot;{\&quot;id\&quot;:1}&quot; のようにエスケープされたJSONを、本来のJSONへ展開します（入れ子の値も対象）">
+                        <MenuItem.Icon>
+                            <Path Data="{StaticResource Icon.CodeBraces}" Fill="{StaticResource MutedForegroundBrush}" Width="14" Height="14" Stretch="Uniform"/>
+                        </MenuItem.Icon>
+                    </MenuItem>
+                    <MenuItem Header="エスケープ文字列としてコピー"
+                              Command="{Binding CopyAsEscapedCommand}"
+                              InputGestureText="Ctrl+Shift+E"
+                              ToolTip="現在のJSONを、コードに貼れる文字列リテラル（前後の &quot; 付き）としてコピーします">
+                        <MenuItem.Icon>
+                            <Path Data="{StaticResource Icon.Copy}" Fill="{StaticResource MutedForegroundBrush}" Width="14" Height="14" Stretch="Uniform"/>
+                        </MenuItem.Icon>
+                    </MenuItem>
+                </MenuItem>
+
+                <MenuItem Header="表示" Padding="10,5">
+                    <MenuItem Header="常に最前面に表示"
+                              IsCheckable="True"
+                              IsChecked="{Binding IsTopmost}"/>
+                </MenuItem>
+            </Menu>
+        </Border>
+
+        <Grid Grid.Row="1" Margin="15">
+        <Grid.RowDefinitions>
             <RowDefinition Height="*" /> <!-- Editors -->
             <RowDefinition Height="Auto" /> <!-- Replacement Rules -->
             <RowDefinition Height="Auto" /> <!-- Status Bar -->
@@ -112,104 +343,34 @@
             <!-- Input Column Header -->
             <DockPanel Grid.Row="0" Grid.Column="0" LastChildFill="False" Margin="0,0,0,8">
                 <TextBlock Text="Input JSON" Style="{StaticResource SectionHeaderStyle}" VerticalAlignment="Center"/>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <!-- WrapPanel にしているのは、ペインを狭くしてもボタンが切れずに折り返すため。
+                     以前は StackPanel だったため、幅が足りないとクリアなど右端の操作が見えなくなっていた。 -->
+                <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
                     <!-- ファイル系操作: ディスク上の.jsonファイルを開く -->
-                    <Button Command="{Binding OpenFileCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,5,0"
+                    <Button Command="{Binding OpenFileCommand}" Style="{StaticResource ToolbarButtonStyle}"
                             ToolTip="PC上の .json ファイルを開きます（Ctrl+O）。ウィンドウへのドラッグ＆ドロップでも読み込めます">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource Icon.FolderOpen}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="14" Height="14" Stretch="Uniform"/>
-                            <TextBlock Text="Open File" Margin="6,0,0,0"/>
+                            <TextBlock Text="開く" Margin="6,0,0,0"/>
                         </StackPanel>
                     </Button>
 
-                    <!-- レコード系操作: アプリ内に保存されるスナップショット（ファイルではない）をひとつのメニューに集約 -->
-                    <Menu Background="Transparent" Margin="0,0,5,0" VerticalAlignment="Center"
-                          ToolTip="Record はこのアプリ内に保存されるスナップショットです（PC上のファイルではありません）">
-                        <MenuItem Foreground="{StaticResource PrimaryBrush}"
-                                  FontWeight="SemiBold"
-                                  FontSize="12">
-                            <MenuItem.Header>
-                                <StackPanel Orientation="Horizontal">
-                                    <Path Data="{StaticResource Icon.Records}" Fill="{StaticResource PrimaryBrush}" Width="13" Height="13" Stretch="Uniform"/>
-                                    <TextBlock Text="Records" Margin="5,0,0,0" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource PrimaryBrush}"/>
-                                </StackPanel>
-                            </MenuItem.Header>
-                            <MenuItem Header="Save Current as Record…"
-                                      Command="{Binding ShowSaveOverlayCommand}"
-                                      InputGestureText="Ctrl+S"
-                                      ToolTip="現在の Input JSON に名前を付けてアプリ内に保存します">
-                                <MenuItem.Icon>
-                                    <Path Data="{StaticResource Icon.Save}" Fill="{StaticResource MutedForegroundBrush}" Width="14" Height="14" Stretch="Uniform"/>
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <Separator/>
-                            <MenuItem Header="Load Record"
-                                  ItemsSource="{Binding SavedItems}"
-                                  Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}">
-                            <MenuItem.Style>
-                                <Style TargetType="MenuItem">
-                                    <Style.Triggers>
-                                        <!-- 保存が無いときは開けても空になるだけなので無効化 -->
-                                        <DataTrigger Binding="{Binding SavedItems.Count}" Value="0">
-                                            <Setter Property="IsEnabled" Value="False"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </MenuItem.Style>
-                            <MenuItem.ItemContainerStyle>
-                                <Style TargetType="MenuItem">
-                                    <!-- Bind Command to the Parent MenuItem's Tag (MainViewModel)
-                                         NOTE: サブメニュー項目コンテナから見た親MenuItem(Load Record)はLevel=1。
-                                         Level=2では祖先が見つからずCommandがnullになりクリックが無反応だった。 -->
-                                    <Setter Property="Command" Value="{Binding Tag.LoadJsonCommand, RelativeSource={RelativeSource AncestorType=MenuItem, AncestorLevel=1}}" />
-                                    <Setter Property="CommandParameter" Value="{Binding}" />
-                                </Style>
-                            </MenuItem.ItemContainerStyle>
-                            <!-- NOTE: 削除ボタンは以前 ItemContainerStyle の Setter で Icon に
-                                 Buttonインスタンスを直接指定していたが、Setterの値は全項目で共有される
-                                 単一インスタンスのため、UI要素としては正しく機能しない（削除が効かない原因）。
-                                 DataTemplateなら項目ごとにインスタンス化されるため ItemTemplate 方式に変更。 -->
-                            <MenuItem.ItemTemplate>
-                                <DataTemplate>
-                                    <!-- 固定幅にしないと項目ごとに自然幅となり、削除ボタンの位置が
-                                         名前の長さに応じてバラバラになる。名前列は省略表示+ToolTipで対応。 -->
-                                    <Grid Width="220">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0"
-                                                   Text="{Binding Name}"
-                                                   VerticalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   ToolTip="{Binding Name}"/>
-                                        <Button Grid.Column="1"
-                                                Margin="12,0,0,0"
-                                                Width="24" Height="24"
-                                                Style="{StaticResource IconButtonStyle}"
-                                                Command="{Binding Tag.DeleteSavedJsonCommand, RelativeSource={RelativeSource AncestorType=MenuItem, AncestorLevel=2}}"
-                                                CommandParameter="{Binding}"
-                                                ToolTip="このRecordを削除">
-                                            <Path Data="{StaticResource Icon.Delete}" Fill="{StaticResource ErrorBrush}" Width="12" Height="12" Stretch="Uniform"/>
-                                        </Button>
-                                    </Grid>
-                                </DataTemplate>
-                            </MenuItem.ItemTemplate>
-                            </MenuItem>
-                        </MenuItem>
-                    </Menu>
-
-                    <Button Command="{Binding PasteToInputCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="5,0,0,0" ToolTip="クリップボードから貼り付け（Ctrl+Shift+V）">
+                    <Button Command="{Binding PasteToInputCommand}" Style="{StaticResource ToolbarButtonStyle}" ToolTip="クリップボードから貼り付けます（Ctrl+Shift+V）">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource Icon.Paste}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="14" Height="14" Stretch="Uniform"/>
-                            <TextBlock Text="Paste" Margin="6,0,0,0"/>
+                            <TextBlock Text="貼り付け" Margin="6,0,0,0"/>
                         </StackPanel>
                     </Button>
 
-                    <Button Command="{Binding ClearInputCommand}" Style="{StaticResource IconButtonStyle}" Margin="5,0,0,0" ToolTip="入力をクリア">
-                        <Path Data="{StaticResource Icon.Delete}" Fill="{StaticResource MutedForegroundBrush}" Width="14" Height="14" Stretch="Uniform"/>
+                    <!-- クリアはアイコンだけだと気づかれにくいため、文字を添えて明示する -->
+                    <Button Command="{Binding ClearInputCommand}" Style="{StaticResource ToolbarButtonStyle}" Margin="0"
+                            ToolTip="入力・整形・Minified の内容をすべて消します（Ctrl+Z で元に戻せます）">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource Icon.Delete}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="14" Height="14" Stretch="Uniform"/>
+                            <TextBlock Text="クリア" Margin="6,0,0,0"/>
+                        </StackPanel>
                     </Button>
-                </StackPanel>
+                </WrapPanel>
             </DockPanel>
 
             <!-- Input Editor Card -->
@@ -227,12 +388,59 @@
                         FontFamily="{StaticResource CodeFont}"
                         FontSize="13"
                         WordWrap="True"
+                        helpers:TextEditorBehavior.LongLineThreshold="20000"
                         helpers:TextEditorBehavior.CurrentPathBinding="{Binding CurrentJsonPath, Mode=TwoWay}"
                         helpers:TextEditorBehavior.CaretStatusBinding="{Binding CaretStatus, Mode=TwoWay}"
                         Background="Transparent"
                         Foreground="{StaticResource ForegroundBrush}"
                         BorderThickness="0"
                         Padding="10"/>
+                </Border>
+
+                <!-- エスケープ検出バナー（入力ペインに重ねて表示。閉じれば同じ内容では再表示しない） -->
+                <Border Panel.ZIndex="400"
+                        VerticalAlignment="Top"
+                        Margin="8,8,8,0"
+                        Padding="10,8"
+                        CornerRadius="8"
+                        Background="#FFFBEB"
+                        BorderBrush="#FCD34D"
+                        BorderThickness="1"
+                        Visibility="{Binding HasEscapeSuggestion, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="10" ShadowDepth="2" Direction="270" Opacity="0.15" Color="#92400E"/>
+                    </Border.Effect>
+                    <DockPanel LastChildFill="True">
+                        <Path DockPanel.Dock="Left"
+                              Data="{StaticResource Icon.Bulb}" Fill="#D97706"
+                              Width="15" Height="15" Stretch="Uniform"
+                              VerticalAlignment="Center" Margin="0,0,8,0"/>
+
+                        <Button DockPanel.Dock="Right"
+                                Command="{Binding DismissEscapeSuggestionCommand}"
+                                Style="{StaticResource IconButtonStyle}"
+                                Width="24" Height="24" Margin="6,0,0,0"
+                                ToolTip="このメッセージを閉じる">
+                            <Path Data="{StaticResource Icon.Close}" Fill="{StaticResource MutedForegroundBrush}" Width="10" Height="10" Stretch="Uniform"/>
+                        </Button>
+
+                        <Button DockPanel.Dock="Right"
+                                Command="{Binding ApplyEscapeExpansionCommand}"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                Padding="12,5"
+                                ToolTip="エスケープを外して本来のJSONに戻します（Ctrl+Z で元に戻せます）">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource Icon.CodeBraces}" Fill="White" Width="12" Height="12" Stretch="Uniform"/>
+                                <TextBlock Text="展開する" Margin="6,0,0,0" Foreground="White" FontSize="12"/>
+                            </StackPanel>
+                        </Button>
+
+                        <TextBlock Text="{Binding EscapeSuggestionMessage}"
+                                   VerticalAlignment="Center"
+                                   FontSize="12"
+                                   Foreground="#92400E"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
                 </Border>
             </Grid>
 
@@ -266,6 +474,7 @@
                         SyntaxHighlighting="Json"
                         FontFamily="{StaticResource CodeFont}"
                         FontSize="13"
+                        helpers:TextEditorBehavior.LongLineThreshold="20000"
                         helpers:TextEditorBehavior.CurrentPathBinding="{Binding CurrentJsonPath, Mode=TwoWay}"
                         helpers:TextEditorBehavior.CaretStatusBinding="{Binding CaretStatus, Mode=TwoWay}"
                         Background="Transparent"
@@ -313,6 +522,7 @@
                         FontFamily="{StaticResource CodeFont}"
                         FontSize="13"
                         WordWrap="True"
+                        helpers:TextEditorBehavior.LongLineThreshold="20000"
                         helpers:TextEditorBehavior.CurrentPathBinding="{Binding CurrentJsonPath, Mode=TwoWay}"
                         helpers:TextEditorBehavior.CaretStatusBinding="{Binding CaretStatus, Mode=TwoWay}"
                         Background="Transparent"
@@ -344,94 +554,407 @@
 
         <!-- Replacement Rules Section -->
         <Border Grid.Row="1" Margin="0,10,0,0" Background="{StaticResource InformationBackgroundBrush}" CornerRadius="12" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
-            <Expander Header="Replacement Rules" Margin="5" Padding="5">
+            <Expander Margin="5" Padding="5">
+                <Expander.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Replacement Rules" VerticalAlignment="Center"/>
+
+                        <!-- 適用中のプリセット名（未保存の変更があればその旨も出す） -->
+                        <Border CornerRadius="10" Padding="8,2" Margin="10,0,0,0"
+                                Background="#E0F2FE" VerticalAlignment="Center">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding PresetStatus}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource Icon.Preset}" Fill="{StaticResource PrimaryBrush}" Width="10" Height="10" Stretch="Uniform" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding PresetStatus}" Margin="5,0,0,0" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Expander.Header>
                 <StackPanel Margin="10,0,10,10">
-                    <TextBlock Text="Define properties to automatically replace with new values during minification." 
-                               Foreground="{StaticResource MutedForegroundBrush}" FontSize="12" Margin="0,0,0,10"/>
-                    
-                    <!-- Table Header -->
-                    <Grid Margin="0,0,0,5" Opacity="0.7">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="200" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="PROPERTY NAME (QUERY)" FontSize="11" FontWeight="Bold"/>
-                        <TextBlock Grid.Column="1" Text="NEW VALUE (JSON)" FontSize="11" FontWeight="Bold"/>
-                    </Grid>
+                    <!-- 何がどこに起きるのかを最初に伝える（初見の人が一番迷う点） -->
+                    <StackPanel Margin="0,0,0,12">
+                        <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource MutedForegroundBrush}"
+                                   Text="指定したキーの値を差し替えた JSON を、右の Minified ペインに出力します。Input / Formatted の内容は変わりません。"/>
+                    </StackPanel>
 
-                    <ItemsControl ItemsSource="{Binding ReplacementRules}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Grid Margin="0,4">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="200" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
+                    <!-- ルール一覧 -->
+                    <Border Background="White" CornerRadius="8" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="4,6">
+                        <StackPanel Grid.IsSharedSizeScope="True">
+                            <!-- 見出し（各列の意味と書き方をツールチップで補足する） -->
+                            <Grid Margin="10,2,10,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="30" />
+                                    <ColumnDefinition Width="230" />
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="RulePathBtn" />
+                                    <ColumnDefinition Width="*" MinWidth="140" />
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="RuleStatus" />
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="RuleDelete" />
+                                </Grid.ColumnDefinitions>
 
-                                    <!-- Query Input -->
-                                    <Grid Grid.Column="0" Margin="0,0,10,0">
-                                        <TextBox Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" 
-                                                 Padding="8,6" Background="White"/>
-                                        <TextBlock Text="$.property" IsHitTestVisible="False" Foreground="#CCC" VerticalAlignment="Center" Margin="10,0,0,0">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
-                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding Query}" Value="">
-                                                            <Setter Property="Visibility" Value="Visible"/>
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding Query}" Value="{x:Null}">
-                                                            <Setter Property="Visibility" Value="Visible"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Grid>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <TextBlock Text="対象キー / パス" Style="{StaticResource RuleHeaderTextStyle}"/>
+                                    <Path Data="{StaticResource Icon.Help}" Fill="{StaticResource MutedForegroundBrush}"
+                                          Width="11" Height="11" Stretch="Uniform" Margin="5,0,0,0" VerticalAlignment="Center"
+                                          ToolTip="password のように書くと、同じ名前のキーをすべて置換します。&#10;$.user.token のように $ から書くと、そのパスの1箇所だけを置換します。"/>
+                                </StackPanel>
 
-                                    <!-- Replacement Value Input -->
-                                    <Grid Grid.Column="1" Margin="0,0,10,0">
-                                        <TextBox Text="{Binding ReplacementValue, UpdateSourceTrigger=PropertyChanged}" 
-                                                 Padding="8,6" Background="White"/>
-                                        <TextBlock Text="&quot;value&quot;" IsHitTestVisible="False" Foreground="#CCC" VerticalAlignment="Center" Margin="10,0,0,0">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
-                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding ReplacementValue}" Value="">
-                                                            <Setter Property="Visibility" Value="Visible"/>
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding ReplacementValue}" Value="{x:Null}">
-                                                            <Setter Property="Visibility" Value="Visible"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Grid>
+                                <StackPanel Grid.Column="3" Orientation="Horizontal">
+                                    <TextBlock Text="置換後の値（JSON）" Style="{StaticResource RuleHeaderTextStyle}"/>
+                                    <Path Data="{StaticResource Icon.Help}" Fill="{StaticResource MutedForegroundBrush}"
+                                          Width="11" Height="11" Stretch="Uniform" Margin="5,0,0,0" VerticalAlignment="Center"
+                                          ToolTip="JSON として解釈します。文字列は &quot; で囲んでください（例: &quot;***&quot;）。&#10;null / 0 / true / [] / {&quot;a&quot;:1} も指定できます。"/>
+                                </StackPanel>
 
-                                    <!-- Delete Button -->
-                                    <Button Grid.Column="2" 
-                                            Command="{Binding DataContext.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}" 
-                                            CommandParameter="{Binding}"
-                                            Style="{StaticResource IconButtonStyle}"
-                                            ToolTip="ルールを削除"
-                                            Foreground="{StaticResource ErrorBrush}">
-                                        <Path Data="{StaticResource Icon.Delete}" Fill="#FF5252" Width="14" Height="14" Stretch="Uniform"/>
-                                    </Button>
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                                <TextBlock Grid.Column="4" Text="状態" Style="{StaticResource RuleHeaderTextStyle}" Margin="8,0,0,0"/>
+                            </Grid>
 
-                    <Button Command="{Binding AddRuleCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Margin="0,10,0,0">
-                        <StackPanel Orientation="Horizontal">
-                            <Path Data="{StaticResource Icon.Add}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="12" Height="12" Stretch="Uniform"/>
-                            <TextBlock Text="Add Rule" Margin="6,0,0,0"/>
+                            <ItemsControl ItemsSource="{Binding ReplacementRules}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource RuleRowStyle}" Margin="4,1">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="30" />
+                                                    <ColumnDefinition Width="230" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="RulePathBtn" />
+                                                    <ColumnDefinition Width="*" MinWidth="140" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="RuleStatus" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="RuleDelete" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <!-- 有効 / 一時的に無効 -->
+                                                <CheckBox Grid.Column="0" IsChecked="{Binding IsEnabled}" VerticalAlignment="Center"
+                                                          ToolTip="チェックを外すと、削除せずにこのルールだけ適用しなくなります"/>
+
+                                                <!-- 対象キー -->
+                                                <Grid Grid.Column="1" Margin="0,0,4,0">
+                                                    <TextBox Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}"
+                                                             Padding="8,5" Background="White"/>
+                                                    <TextBlock Text="password または $.user.token" IsHitTestVisible="False"
+                                                               Foreground="#C7CDD4" FontSize="12" VerticalAlignment="Center" Margin="10,0,0,0">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding Query}" Value="">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding Query}" Value="{x:Null}">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </Grid>
+
+                                                <!-- カーソル位置のパスを入れる -->
+                                                <Button Grid.Column="2" Width="26" Height="26" Margin="0,0,6,0"
+                                                        Style="{StaticResource IconButtonStyle}"
+                                                        Command="{Binding DataContext.UseCurrentPathCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"
+                                                        ToolTip="エディタで対象のキーをクリックしてから押すと、そのパスがここに入ります">
+                                                    <Path Data="{StaticResource Icon.Target}" Fill="{StaticResource MutedForegroundBrush}"
+                                                          Width="13" Height="13" Stretch="Uniform"/>
+                                                </Button>
+
+                                                <!-- 置換後の値 -->
+                                                <Grid Grid.Column="3" Margin="0,0,4,0">
+                                                    <TextBox Text="{Binding ReplacementValue, UpdateSourceTrigger=PropertyChanged}"
+                                                             Padding="8,5,28,5" Background="White"/>
+                                                    <TextBlock Text="&quot;***&quot;  /  null  /  0" IsHitTestVisible="False"
+                                                               Foreground="#C7CDD4" FontSize="12" VerticalAlignment="Center" Margin="10,0,0,0">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding ReplacementValue}" Value="">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding ReplacementValue}" Value="{x:Null}">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+
+                                                    <!-- よく使う値をワンクリックで入れる -->
+                                                    <Menu Background="Transparent" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0">
+                                                        <MenuItem Padding="4,2" ToolTip="よく使う値を入れる">
+                                                            <MenuItem.Header>
+                                                                <Path Data="{StaticResource Icon.ChevronDown}" Fill="{StaticResource MutedForegroundBrush}"
+                                                                      Width="11" Height="11" Stretch="Uniform"/>
+                                                            </MenuItem.Header>
+                                                            <MenuItem Header="&quot;***&quot;" Command="{Binding UseValueCommand}" CommandParameter="&quot;***&quot;"/>
+                                                            <MenuItem Header="&quot;REDACTED&quot;" Command="{Binding UseValueCommand}" CommandParameter="&quot;REDACTED&quot;"/>
+                                                            <MenuItem Header="&quot;&quot;（空文字）" Command="{Binding UseValueCommand}" CommandParameter="&quot;&quot;"/>
+                                                            <MenuItem Header="null" Command="{Binding UseValueCommand}" CommandParameter="null"/>
+                                                            <MenuItem Header="0" Command="{Binding UseValueCommand}" CommandParameter="0"/>
+                                                            <MenuItem Header="true" Command="{Binding UseValueCommand}" CommandParameter="true"/>
+                                                        </MenuItem>
+                                                    </Menu>
+                                                </Grid>
+
+                                                <!-- 状態（一致件数・入力ミスの指摘） -->
+                                                <StackPanel Grid.Column="4" Orientation="Horizontal" MinWidth="150" Margin="6,0,4,0" VerticalAlignment="Center">
+                                                    <!-- 置換値の型（"1" と 1 の取り違えに気づけるようにする） -->
+                                                    <Border Style="{StaticResource RuleTypeChipStyle}"
+                                                            Visibility="{Binding HasValueType, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                                            ToolTip="この値が JSON として何になるかを示しています">
+                                                        <TextBlock Text="{Binding ValueTypeText}" Style="{StaticResource RuleTypeChipTextStyle}"/>
+                                                    </Border>
+
+                                                    <Border Style="{StaticResource RuleStatusBadgeStyle}">
+                                                        <TextBlock Text="{Binding StatusText}" Style="{StaticResource RuleStatusTextStyle}"/>
+                                                    </Border>
+                                                    <Button Content="&quot;…&quot; で囲む" Margin="6,0,0,0"
+                                                            Style="{StaticResource ChipButtonStyle}"
+                                                            Command="{Binding QuoteValueCommand}"
+                                                            Visibility="{Binding CanQuoteValue, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                                            ToolTip="入力された値を JSON の文字列（&quot;...&quot;）に直します"/>
+                                                </StackPanel>
+
+                                                <!-- 削除 -->
+                                                <Button Grid.Column="5"
+                                                        Command="{Binding DataContext.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"
+                                                        Style="{StaticResource IconButtonStyle}"
+                                                        ToolTip="この行を削除">
+                                                    <Path Data="{StaticResource Icon.Delete}" Fill="#FF5252" Width="14" Height="14" Stretch="Uniform"/>
+                                                </Button>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
                         </StackPanel>
-                    </Button>
+                    </Border>
+
+                    <!-- 入力候補。JSONが入力されていれば、ルールの有無にかかわらず
+                         そのキーから候補を出す（押せば必ず一致する。追加済みのキーは消える）。
+                         JSONがまだ無いときだけ一般的な例を出す。 -->
+                    <StackPanel>
+                        <!-- 入力中のJSONから抽出したキー -->
+                        <DockPanel LastChildFill="True" Margin="0,10,0,0">
+                            <DockPanel.Style>
+                                <Style TargetType="DockPanel">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding RuleSamples.Count}" Value="0">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DockPanel.Style>
+
+                            <TextBlock DockPanel.Dock="Left" Text="この JSON のキーから追加:" FontSize="11"
+                                       Foreground="{StaticResource MutedForegroundBrush}"
+                                       VerticalAlignment="Center" Margin="0,0,8,0"/>
+
+                            <ItemsControl ItemsSource="{Binding RuleSamples}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource ChipButtonStyle}"
+                                                Content="{Binding Label}"
+                                                ToolTip="{Binding Tooltip}"
+                                                Command="{Binding DataContext.AddSampleRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}"/>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </DockPanel>
+
+                        <!-- JSONがまだ無く、ルールも書かれていないときの一般的な例 -->
+                        <WrapPanel Margin="0,10,0,0">
+                            <WrapPanel.Style>
+                                <Style TargetType="WrapPanel">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding ShowRuleSamples}" Value="True"/>
+                                                <Condition Binding="{Binding RuleSamples.Count}" Value="0"/>
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </WrapPanel.Style>
+
+                            <TextBlock Text="よく使う例:" FontSize="11" Foreground="{StaticResource MutedForegroundBrush}"
+                                       VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <Button Style="{StaticResource ChipButtonStyle}" Content="password → &quot;***&quot;"
+                                    Command="{Binding AddSampleRuleCommand}" CommandParameter="password|&quot;***&quot;"/>
+                            <Button Style="{StaticResource ChipButtonStyle}" Content="token → &quot;***&quot;"
+                                    Command="{Binding AddSampleRuleCommand}" CommandParameter="token|&quot;***&quot;"/>
+                            <Button Style="{StaticResource ChipButtonStyle}" Content="email → &quot;user@example.com&quot;"
+                                    Command="{Binding AddSampleRuleCommand}" CommandParameter="email|&quot;user@example.com&quot;"/>
+                            <Button Style="{StaticResource ChipButtonStyle}" Content="createdAt → null"
+                                    Command="{Binding AddSampleRuleCommand}" CommandParameter="createdAt|null"/>
+                        </WrapPanel>
+                    </StackPanel>
+
+                    <!-- 追加と消去はどちらもルールへの操作なので、並べて置く -->
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <Button Command="{Binding AddRuleCommand}" Style="{StaticResource SecondaryButtonStyle}"
+                                ToolTip="空のルール行を1つ増やします">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource Icon.Add}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="12" Height="12" Stretch="Uniform"/>
+                                <TextBlock Text="ルールを追加" Margin="6,0,0,0"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button Command="{Binding ClearRulesCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="8,0,0,0"
+                                ToolTip="ルールを空行1つだけの初期状態に戻します（プリセットの選択も解除されます。保存済みプリセットは消えません）">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource Icon.Delete}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="12" Height="12" Stretch="Uniform"/>
+                                <TextBlock Text="すべて消去" Margin="6,0,0,0"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+
+
+                    <!-- プリセット（ルールの組を保存して呼び出す補助機能）。
+                         主役は上のルール表なので、区切り線の下に控えめに置き、
+                         保存が1件も無いうちは「保存できる」ことだけを1行で伝える。 -->
+                    <Border Margin="0,14,0,0" Padding="0,10,0,0"
+                            BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0">
+                        <StackPanel>
+                            <!-- 保存されたプリセットがまだ無いとき -->
+                            <DockPanel LastChildFill="False">
+                                <DockPanel.Style>
+                                    <Style TargetType="DockPanel">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding RulePresets.Count}" Value="0">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DockPanel.Style>
+
+                                <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" FontSize="11"
+                                           Foreground="{StaticResource MutedForegroundBrush}"
+                                           Text="よく使うルールの組は、プリセットとして保存しておけます。"/>
+                                <Button DockPanel.Dock="Left" Margin="10,0,0,0"
+                                        Style="{StaticResource ChipButtonStyle}"
+                                        Command="{Binding ShowPresetSaveCommand}"
+                                        Content="現在のルールを保存"
+                                        ToolTip="いま入力されているルールに名前を付けて保存します"/>
+                            </DockPanel>
+
+                            <!-- 保存されたプリセットがあるとき（切り替え・上書き・削除） -->
+                            <DockPanel LastChildFill="False">
+                                <DockPanel.Style>
+                                    <Style TargetType="DockPanel">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding RulePresets.Count}" Value="0">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DockPanel.Style>
+
+                                <Path DockPanel.Dock="Left" Data="{StaticResource Icon.Preset}" Fill="{StaticResource MutedForegroundBrush}"
+                                      Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center"/>
+                                <TextBlock DockPanel.Dock="Left" Text="プリセット" Margin="6,0,0,0" FontSize="11"
+                                           Foreground="{StaticResource MutedForegroundBrush}" VerticalAlignment="Center"/>
+
+                                <!-- Tag にViewModelを持たせるのは、ドロップダウン（Popup）内からは
+                                     Window を祖先として辿れず、削除コマンドに届かないため。 -->
+                                <ComboBox DockPanel.Dock="Left" Width="240" Margin="10,0,0,0"
+                                          Style="{StaticResource ModernComboBoxStyle}"
+                                          ItemsSource="{Binding RulePresets}"
+                                          SelectedItem="{Binding SelectedPreset, Mode=TwoWay}"
+                                          Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}"
+                                          ToolTip="選ぶと、上のルール一覧がその内容に入れ替わります">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel LastChildFill="True">
+                                                <!-- 削除はこの一覧の中で完結させる。
+                                                     閉じているとき（選択中の表示）は ComboBoxItem が祖先に居ないので隠す。 -->
+                                                <Button DockPanel.Dock="Right"
+                                                        Width="22" Height="22" Margin="10,0,0,0"
+                                                        Command="{Binding Tag.DeletePresetCommand, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                        CommandParameter="{Binding}"
+                                                        ToolTip="このプリセットを削除">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource IconButtonStyle}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ComboBoxItem}}" Value="{x:Null}">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                    <Path Data="{StaticResource Icon.Delete}" Fill="{StaticResource ErrorBrush}" Width="11" Height="11" Stretch="Uniform"/>
+                                                </Button>
+
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding Summary}" FontSize="11"
+                                                           Foreground="{StaticResource MutedForegroundBrush}"
+                                                           VerticalAlignment="Center" Margin="12,0,0,0"/>
+                                                <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+
+                                <Button DockPanel.Dock="Left" Margin="8,0,0,0"
+                                        Style="{StaticResource ToolbarButtonStyle}"
+                                        Command="{Binding ShowPresetSaveCommand}"
+                                        Content="名前を付けて保存"
+                                        ToolTip="いま入力されているルールを、新しい名前で保存します"/>
+
+                                <Button DockPanel.Dock="Left" Margin="0"
+                                        Style="{StaticResource ToolbarButtonStyle}"
+                                        Command="{Binding UpdatePresetCommand}"
+                                        Content="上書き"
+                                        ToolTip="選択中のプリセットを現在のルールで上書きします（変更があるときだけ押せます）"/>
+                            </DockPanel>
+
+                            <!-- 保存名の入力行（保存ボタンで開く） -->
+                            <StackPanel Margin="0,10,0,0"
+                                        Visibility="{Binding IsPresetSaveVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <DockPanel LastChildFill="False">
+                                    <TextBox x:Name="PresetNameBox" DockPanel.Dock="Left" Width="260"
+                                             Text="{Binding NewPresetName, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="プリセット名（Enterで保存 / Escで取消）">
+                                        <TextBox.InputBindings>
+                                            <KeyBinding Key="Return" Command="{Binding ConfirmPresetSaveCommand}"/>
+                                            <KeyBinding Key="Escape" Command="{Binding CancelPresetSaveCommand}"/>
+                                        </TextBox.InputBindings>
+                                    </TextBox>
+                                    <Button DockPanel.Dock="Left" Margin="8,0,0,0" Content="保存"
+                                            Command="{Binding ConfirmPresetSaveCommand}"
+                                            Style="{StaticResource PrimaryButtonStyle}"/>
+                                    <Button DockPanel.Dock="Left" Margin="5,0,0,0" Content="キャンセル"
+                                            Command="{Binding CancelPresetSaveCommand}"
+                                            Style="{StaticResource SecondaryButtonStyle}"/>
+                                </DockPanel>
+                                <TextBlock Text="同名のプリセットがあります。保存すると上書きされます。"
+                                           Margin="0,6,0,0" FontSize="11" Foreground="#B45309"
+                                           Visibility="{Binding IsPresetNameDuplicate, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </Expander>
         </Border>
@@ -655,83 +1178,22 @@
                     </StackPanel>
 
                     <!-- OVERWRITE CONFIRMATION STATE WITH DIFF -->
-                    <Grid Visibility="{Binding IsOverwriteConfirmationVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-                        
-                        <!-- Header -->
-                        <StackPanel Grid.Row="0" Margin="0,0,0,15">
-                            <TextBlock Text="Overwrite Warning" FontSize="18" FontWeight="Bold" Foreground="{StaticResource ErrorBrush}"/>
-                            <TextBlock Text="A record with this name already exists. Please review the changes below." Foreground="{StaticResource MutedForegroundBrush}" Margin="0,5,0,0"/>
-                        </StackPanel>
-
-                        <!-- Diff View -->
-                        <Grid Grid.Row="1" Margin="0,0,0,20">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="20"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-
-                            <!-- Current (Saved) -->
-                            <Grid Grid.Column="0">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                <TextBlock Text="Current (Saved)" FontWeight="SemiBold" Foreground="{StaticResource MutedForegroundBrush}" Margin="0,0,0,5"/>
-                                <Border Grid.Row="1" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4" Background="#FAFAFA">
-                                    <avalonEdit:TextEditor
-                                        helpers:TextEditorBehavior.TextBinding="{Binding ExistingJsonContent, Mode=OneWay}"
-                                        helpers:TextEditorBehavior.DiffMode="Old"
-                                        helpers:TextEditorBehavior.CompareText="{Binding InputJson}"
-                                        ShowLineNumbers="True"
-                                        SyntaxHighlighting="Json"
-                                        FontFamily="{StaticResource CodeFont}"
-                                        FontSize="12"
-                                        IsReadOnly="True"
-                                        Background="Transparent"
-                                        Padding="5"/>
-                                </Border>
-                            </Grid>
-
-                            <!-- Divier -->
-                            <Path Grid.Column="1" Data="M0,0 L0,10" Stretch="Fill" Stroke="{StaticResource BorderBrush}" StrokeThickness="1" StrokeDashArray="2 2" HorizontalAlignment="Center" Margin="0,20"/>
-
-                            <!-- New (Input) -->
-                            <Grid Grid.Column="2">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                <TextBlock Text="New (Input)" FontWeight="SemiBold" Foreground="{StaticResource SuccessBrush}" Margin="0,0,0,5"/>
-                                <Border Grid.Row="1" BorderBrush="{StaticResource SuccessBrush}" BorderThickness="1" CornerRadius="4" Background="#F0FDF4">
-                                    <avalonEdit:TextEditor
-                                        helpers:TextEditorBehavior.TextBinding="{Binding InputJson, Mode=OneWay}"
-                                        helpers:TextEditorBehavior.DiffMode="New"
-                                        helpers:TextEditorBehavior.CompareText="{Binding ExistingJsonContent}"
-                                        ShowLineNumbers="True"
-                                        SyntaxHighlighting="Json"
-                                        FontFamily="{StaticResource CodeFont}"
-                                        FontSize="12"
-                                        IsReadOnly="True"
-                                        Background="Transparent"
-                                        Padding="5"/>
-                                </Border>
-                            </Grid>
-                        </Grid>
-
-                        <!-- Footer Actions -->
-                        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
-                             <Button Content="Cancel" Command="{Binding CancelOverwriteCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0" Width="100"/>
-                             <Button Content="Overwrite" Command="{Binding ExecuteOverwriteCommand}" Style="{StaticResource PrimaryButtonStyle}" Background="{StaticResource ErrorBrush}" Width="120" ToolTip="保存済みのRecordをこの内容で上書きします（元に戻せません）"/>
-                        </StackPanel>
-                    </Grid>
+                    <!-- 表示されるまでテンプレートを実体化しない（エディタが作られない） -->
+                    <ContentControl Visibility="{Binding IsOverwriteConfirmationVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <ContentControl.Style>
+                            <Style TargetType="ContentControl">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsOverwriteConfirmationVisible}" Value="True">
+                                        <Setter Property="ContentTemplate" Value="{StaticResource OverwriteDiffTemplate}"/>
+                                        <Setter Property="Content" Value="{Binding}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ContentControl.Style>
+                    </ContentControl>
                 </Grid>
             </Border>
         </Grid>
+    </Grid>
     </Grid>
 </Window>

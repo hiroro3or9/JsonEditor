@@ -29,6 +29,19 @@ public partial class MainWindow : Window
         InputEditor.LostFocus += (_, _) => viewModel.NotifyEditorLostFocus();
         FormattedEditor.LostFocus += (_, _) => viewModel.NotifyEditorLostFocus();
 
+        // プリセットの「Save as…」を開いたら、そのまま名前を打てるようフォーカスを移す。
+        // 表示直後はまだレイアウトが完了していないため、入力可能になる優先度まで待ってから当てる。
+        PresetNameBox.IsVisibleChanged += (_, _) =>
+        {
+            if (!PresetNameBox.IsVisible) return;
+
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                PresetNameBox.Focus();
+                PresetNameBox.SelectAll();
+            }), System.Windows.Threading.DispatcherPriority.Input);
+        };
+
         // ファイルのドラッグ&ドロップ読み込み。
         // AvalonEditはテキストD&Dを自前処理するため、Preview(トンネル)イベントで
         // FileDropのみ先取りする。
