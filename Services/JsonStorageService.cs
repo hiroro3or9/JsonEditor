@@ -7,6 +7,17 @@ using JsonEditor.Models;
 
 namespace JsonEditor.Services;
 
+/// <summary>
+/// 保存済みJSONレコードの読み書きを行うサービスです。
+///
+/// 旧実装の <c>LoadAsync</c> は、起動時に保存済みファイルの<b>中身をすべて</b>読み込み、
+/// <c>SavedItems</c> に保持し続けていました。メニューに表示するのは名前だけなので、
+/// 5MBのレコードが20件あれば100MBを常時占有していたことになります。
+/// さらに保存のたびに全ファイルを再読み込みしていました。
+///
+/// 現在は一覧取得をメタデータ（ファイル名・パス・作成日時）のみとし、
+/// 中身は実際に必要になった時点で <see cref="LoadContentAsync"/> で読み込みます。
+/// </summary>
 public class JsonStorageService
 {
     private readonly string _storageFolder;
@@ -21,54 +32,73 @@ public class JsonStorageService
         }
     }
 
-    public async Task<List<SavedJson>> LoadAsync()
+    /// <summary>
+    /// 保存済みレコードの一覧をメタデータのみで取得します（中身は読み込みません）。
+    /// </summary>
+    public Task<List<SavedJson>> LoadAsync()
     {
-        var items = new List<SavedJson>();
-        
-        if (!Directory.Exists(_storageFolder))
+        return Task.Run(() =>
         {
-            return items;
-        }
+            var items = new List<SavedJson>();
 
-        var files = Directory.GetFiles(_storageFolder, "*.json");
-        foreach (var file in files)
-        {
-            try
+            if (!Directory.Exists(_storageFolder))
             {
-                var name = Path.GetFileNameWithoutExtension(file);
-                var content = await File.ReadAllTextAsync(file);
-                var info = new FileInfo(file);
+                return items;
+            }
 
-                items.Add(new SavedJson
+            foreach (var file in Directory.EnumerateFiles(_storageFolder, "*.json"))
+            {
+                try
                 {
-                    Id = file, // Use file path as ID
-                    Name = name,
-                    Content = content,
-                    CreatedAt = info.CreationTime
-                });
+                    var info = new FileInfo(file);
+                    items.Add(new SavedJson
+                    {
+                        Id = file, // Use file path as ID
+                        Name = Path.GetFileNameWithoutExtension(file),
+                        CreatedAt = info.CreationTime
+                    });
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Failed to read metadata of {file}: {ex.Message}");
+                }
             }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Failed to load {file}: {ex.Message}");
-            }
-        }
 
-        return items.OrderByDescending(x => x.CreatedAt).ToList();
+            return items.OrderByDescending(x => x.CreatedAt).ToList();
+        });
     }
 
-    public async Task SaveAsync(SavedJson item)
+    /// <summary>
+    /// レコードの中身を読み込みます。読み込み済みの場合はそのまま返します。
+    /// </summary>
+    public async Task<string> LoadContentAsync(SavedJson item)
+    {
+        if (item.IsContentLoaded) return item.Content;
+
+        var path = ResolvePath(item);
+        if (path == null || !File.Exists(path)) return string.Empty;
+
+        var content = await File.ReadAllTextAsync(path);
+        item.SetContent(content);
+        return content;
+    }
+
+    /// <summary>
+    /// レコードを保存します。中身は呼び出し側から受け取ります
+    /// （SavedJsonが中身を抱えたままにならないようにするため）。
+    /// </summary>
+    public async Task SaveAsync(SavedJson item, string content)
     {
         try
         {
-            // Sanitize filename
-            var safeName = string.Join("_", item.Name.Split(Path.GetInvalidFileNameChars()));
-            var filePath = Path.Combine(_storageFolder, $"{safeName}.json");
+            var filePath = Path.Combine(_storageFolder, $"{Sanitize(item.Name)}.json");
 
-            await File.WriteAllTextAsync(filePath, item.Content);
-            
+            await File.WriteAllTextAsync(filePath, content);
+
             // Update item properties to match saved state
             item.Id = filePath;
             item.CreatedAt = DateTime.Now;
+            item.SetContent(content);
         }
         catch (Exception ex)
         {
@@ -81,26 +111,30 @@ public class JsonStorageService
     {
         try
         {
-            if (File.Exists(item.Id))
+            var path = ResolvePath(item);
+            if (path != null && File.Exists(path))
             {
-                File.Delete(item.Id);
+                File.Delete(path);
             }
-            // Also try by name if ID isn't a path (backward compatibility or just consistency)
-            else
-            {
-                var safeName = string.Join("_", item.Name.Split(Path.GetInvalidFileNameChars()));
-                var filePath = Path.Combine(_storageFolder, $"{safeName}.json");
-                if (File.Exists(filePath))
-                {
-                    File.Delete(filePath);
-                }
-            }
-            return Task.CompletedTask;
         }
         catch (Exception ex)
         {
-             System.Diagnostics.Debug.WriteLine($"Failed to delete: {ex.Message}");
-             return Task.CompletedTask;
+            System.Diagnostics.Debug.WriteLine($"Failed to delete: {ex.Message}");
         }
+
+        return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// Id（保存時のフルパス）を優先し、無ければ名前からパスを組み立てます。
+    /// </summary>
+    private string? ResolvePath(SavedJson item)
+    {
+        if (!string.IsNullOrEmpty(item.Id) && File.Exists(item.Id)) return item.Id;
+        if (string.IsNullOrEmpty(item.Name)) return null;
+        return Path.Combine(_storageFolder, $"{Sanitize(item.Name)}.json");
+    }
+
+    private static string Sanitize(string name)
+        => string.Join("_", name.Split(Path.GetInvalidFileNameChars()));
 }

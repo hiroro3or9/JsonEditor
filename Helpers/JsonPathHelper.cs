@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 
@@ -12,6 +13,28 @@ public class JsonPathHelper
         public int Length { get; set; }
         public bool IsPropertyName { get; set; }
     }
+
+    /// <summary>
+    /// テキストのUTF-8バイト列キャッシュです。
+    ///
+    /// GetPathAtOffset はカーソルが動くたびに（100msデバウンス後に）呼ばれるため、
+    /// 毎回 Encoding.UTF8.GetBytes(json) を実行すると10MBのJSONでは
+    /// カーソル移動ごとに10MB超をLOHへ確保することになります。
+    /// ParseJsonPaths も同じバイト列を必要とします。
+    ///
+    /// ConditionalWeakTable は文字列インスタンスの参照をキーにするため、
+    /// ドキュメントが書き換わって新しい文字列になれば古いエントリは自動的に回収されます。
+    /// またスレッドセーフなので、複数エディタのバックグラウンド解析から同時に呼んでも問題ありません。
+    /// </summary>
+    private static readonly ConditionalWeakTable<string, byte[]> _utf8Cache = new();
+
+    /// <summary>
+    /// UTF-8バイト列をキャッシュ付きで取得します。
+    /// 同じ文字列インスタンスに対する複数の解析処理（パス解決・キー候補の抽出など）で
+    /// 同じ配列を共有するため、他のヘルパーからも使えるようにしています。
+    /// </summary>
+    internal static byte[] GetUtf8Bytes(string json)
+        => _utf8Cache.GetValue(json, static s => Encoding.UTF8.GetBytes(s));
 
     /// <summary>
     /// バイトオフセット→文字オフセットの変換を前方走査で増分計算するヘルパー。
@@ -64,13 +87,25 @@ public class JsonPathHelper
 
         // 有効なJSONであっても、途中で切り取るとパースエラー（予期せぬ入力終了）になる可能性があります。
         // そのため、Utf8JsonReaderを使用して先頭から解析を行い、指定されたオフセットに到達した時点で停止する方式を採用しています。
-        var jsonBytes = Encoding.UTF8.GetBytes(json);
+        // バイト列はキャッシュされるため、同じテキストに対する2回目以降は変換コストがかかりません。
+        var jsonBytes = GetUtf8Bytes(json);
 
         // ターゲット文字オフセットをバイトオフセットへ一度だけ変換し、
         // ループ内でのトークン毎のバイト→文字変換（O(n^2)の原因）を排除する。
-        int targetByteOffset = offset >= json.Length
-            ? jsonBytes.Length
-            : Encoding.UTF8.GetByteCount(json.AsSpan(0, offset));
+        int targetByteOffset;
+        if (offset >= json.Length)
+        {
+            targetByteOffset = jsonBytes.Length;
+        }
+        else if (jsonBytes.Length == json.Length)
+        {
+            // 全体がASCIIならバイト位置＝文字位置。先頭からの再スキャンを丸ごと省略できる。
+            targetByteOffset = offset;
+        }
+        else
+        {
+            targetByteOffset = Encoding.UTF8.GetByteCount(json.AsSpan(0, offset));
+        }
 
         return ParsePathUntilOffset(jsonBytes, targetByteOffset);
     }
@@ -146,6 +181,15 @@ public class JsonPathHelper
                              string newPath = $"{parent.Path}[{parent.Index}]";
                              stack.Push(new PathContext { Path = newPath, IsArray = true, Index = 0 });
                         }
+                        else if (stack.Count == 1)
+                        {
+                            // ルートが配列のケース（ [ { ... } ] ）。
+                            // ここを取りこぼすと以降の要素に [i] が付かず、
+                            // 置換側が期待する $[0].foo と食い違ってしまう。
+                            var root = stack.Peek();
+                            root.IsArray = true;
+                            root.Index = 0;
+                        }
                         break;
 
                     case JsonTokenType.EndArray:
@@ -197,7 +241,8 @@ public class JsonPathHelper
     {
         if (string.IsNullOrEmpty(json)) return new List<JsonTokenInfo>();
 
-        var jsonBytes = Encoding.UTF8.GetBytes(json);
+        // GetPathAtOffset と同じバイト列キャッシュを共有する
+        var jsonBytes = GetUtf8Bytes(json);
         return ParseTokensWithState(jsonBytes, json);
     }
 
@@ -292,6 +337,15 @@ public class JsonPathHelper
                              var parent = stack.Peek();
                              string newPath = $"{parent.Path}[{parent.Index}]";
                              stack.Push(new PathContext { Path = newPath, IsArray = true, Index = 0 });
+                        }
+                        else if (stack.Count == 1)
+                        {
+                            // ルートが配列のケース（ [ { ... } ] ）。
+                            // ルート自身を配列コンテキストに切り替えることで、
+                            // 直下の要素が $[0] / $[1] … として扱われるようにする。
+                            var root = stack.Peek();
+                            root.IsArray = true;
+                            root.Index = 0;
                         }
                         break;
 

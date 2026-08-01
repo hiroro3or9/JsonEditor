@@ -10,6 +10,32 @@
     <StartupObject>JsonEditor.App</StartupObject>
   </PropertyGroup>
 
+  <!-- ===== パフォーマンス関連のビルド設定 ===== -->
+  <PropertyGroup>
+    <!-- 動的PGO。実行時のプロファイルをもとにJITが再最適化する。
+         JSONパースやブレース走査のようなホットループに効く。 -->
+    <TieredPGO>true</TieredPGO>
+
+    <!-- dotnet publish -r win-x64 時にネイティブコードを事前生成し、起動時のJITを減らす。
+         通常の dotnet build には影響しない。 -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+
+    <!-- GCはワークステーション+バックグラウンド（デスクトップアプリ既定）。
+         UIスレッドを止めないよう明示しておく。 -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+
+    <!-- AvalonEditの各言語リソースDLLを出力しない（配布サイズ削減）。 -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+
+    <!-- ICUを読み込まなくなるため起動が数十ms速くなり、配布サイズも減る。
+         本アプリの文字列比較は全てOrdinal、日時は明示フォーマットのため実害は無いが、
+         CurrentCultureがInvariantに固定される（数値の桁区切りは "1,234" のままで変化なし）。
+         将来カルチャ依存の並び替えや書式を入れる場合は外すこと。
+    <InvariantGlobalization>true</InvariantGlobalization>
+    -->
+  </PropertyGroup>
+
   <ItemGroup>
     <Resource Include="Assets\app_icon.ico" />
   </ItemGroup>
